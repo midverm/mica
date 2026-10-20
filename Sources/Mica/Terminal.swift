@@ -122,7 +122,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         environment["TERM"] = "xterm-256color"
         environment["COLORTERM"] = "truecolor"
         environment["TERM_PROGRAM"] = "Mica"
-        environment["TERM_PROGRAM_VERSION"] = "1.0.5"
+        environment["TERM_PROGRAM_VERSION"] = "1.0.6"
         environment["TERM_SESSION_ID"] = id.uuidString
         environment["SHELL"] = Settings.shell
         if environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }

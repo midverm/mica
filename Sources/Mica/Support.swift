@@ -128,5 +128,15 @@ final class Workspace {
     var directory: String
     var sessions: [TerminalSession] = []
     init(name: String, directory: String) { self.name = name; self.directory = validDirectory(directory) }
+    @discardableResult
+    func moveSession(_ session: TerminalSession, to target: Workspace, at insertionIndex: Int) -> Bool {
+        guard let sourceIndex = sessions.firstIndex(where: { $0 === session }),
+              (0...target.sessions.count).contains(insertionIndex) else { return false }
+        let index = insertionIndex - (self === target && sourceIndex < insertionIndex ? 1 : 0)
+        if self === target && sourceIndex == index { return true }
+        sessions.remove(at: sourceIndex)
+        target.sessions.insert(session, at: index)
+        return true
+    }
     var saved: SavedWorkspace { .init(name: name, directory: directory, sessions: sessions.map { .init(name: $0.customName, directory: $0.activePane.directory) }) }
 }

@@ -120,6 +120,9 @@ enum SmokeTest {
             pane.terminal.send(txt: "\r"); await wait()
             checks["bracketed_paste"] = pane.terminal.terminalContentSnapshot(region: .viewport)?.rows.contains(where: { $0.text == "PASTE_OK" }) == true
             let pasteOutput = text(pane)
+            checks.merge(SidebarTest.run(window: window)) { _, new in new }
+            await wait(50)
+            checks["drag_returns_terminal_focus"] = window.window?.firstResponder === window.activePane.terminal
             pane.terminal.send(txt: "PS1='mica % '; printf '\\033[2J\\033[H'; printf '\\033[1mMica\\033[0m  ·  Native macOS terminal\\n\\n'; printf '\\033[32m✓\\033[0m Real shell and pseudo-terminal\\n'; printf '\\033[32m✓\\033[0m ANSI colors, Unicode, and alternate screen\\n'; printf '\\033[32m✓\\033[0m Resize, signals, and shell job control\\n'; printf '\\033[32m✓\\033[0m Sessions, splits, search, and selection\\n\\n';\r")
             await wait()
             let path = ProcessInfo.processInfo.environment["MICA_SMOKE_OUTPUT"] ?? "/tmp/mica-smoke.json"

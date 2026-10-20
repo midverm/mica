@@ -6,6 +6,8 @@ private enum SidebarRow {
     case session(Workspace, TerminalSession)
 }
 
+private let sessionDragType = NSPasteboard.PasteboardType("app.mica.terminal.session")
+
 private enum ToolbarID {
     static let sidebar = NSToolbarItem.Identifier("sidebar")
     static let newSession = NSToolbarItem.Identifier("newSession")
@@ -19,8 +21,10 @@ private final class SessionRowView: NSTableCellView {
     let nameLabel = label(size: 13)
     override init(frame: NSRect) {
         super.init(frame: frame)
+        identifier = .init("session")
         icon.contentTintColor = .secondaryLabelColor
         addSubview(icon); addSubview(nameLabel)
+        imageView = icon; textField = nameLabel
     }
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
@@ -31,6 +35,9 @@ private final class SessionRowView: NSTableCellView {
 }
 
 private final class SelectionRow: NSTableRowView {
+    // The custom selection is translucent, so keep template icons in their
+    // normal tint instead of AppKit's emphasized (white) selection style.
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
     override func drawSelection(in dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 8, yRadius: 8)
         (Palette.dark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.055)).setFill()
@@ -99,15 +106,19 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
                     let tab = TerminalSession(directory: session.directory, name: session.name)
                     workspace.sessions.append(tab); wire(tab)
                 }
-                if workspace.sessions.isEmpty { let tab = TerminalSession(directory: workspace.directory); workspace.sessions.append(tab); wire(tab) }
                 workspaces.append(workspace)
+            }
+            if sessions.isEmpty {
+                let workspace = workspaces[0]
+                let tab = TerminalSession(directory: workspace.directory)
+                workspace.sessions.append(tab); wire(tab)
             }
         } else {
             let workspace = Workspace(name: "Personal", directory: FileManager.default.homeDirectoryForCurrentUser.path)
             let session = TerminalSession(directory: workspace.directory)
             workspace.sessions.append(session); workspaces = [workspace]; wire(session)
         }
-        selected = workspaces.first!.sessions.first!
+        selected = sessions.first!
         reloadSidebar(); showSelected()
         applySettings()
     }
@@ -149,6 +160,9 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         table.intercellSpacing = NSSize(width: 0, height: 2)
         table.style = .plain; table.focusRingType = .none
         table.dataSource = self; table.delegate = self
+        table.registerForDraggedTypes([sessionDragType])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.setDraggingSourceOperationMask([], forLocal: false)
         table.setAccessibilityLabel("Terminal sessions")
         let menu = NSMenu(); menu.delegate = self; table.menu = menu
         scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
@@ -243,11 +257,23 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     }
     private func reloadSidebar() {
         updatingSidebar = true
-        defer { updatingSidebar = false }
         rows = workspaces.flatMap { workspace in [SidebarRow.group(workspace)] + workspace.sessions.map { .session(workspace, $0) } }
         table.reloadData()
+        updatingSidebar = false
+        updateSidebarSelection()
+    }
+    private func updateSidebarSelection() {
+        updatingSidebar = true
+        defer { updatingSidebar = false }
         if let row = rows.firstIndex(where: { if case .session(_, let tab) = $0 { return tab === selected }; return false }) {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        let visible = table.rows(in: table.visibleRect)
+        guard visible.location != NSNotFound else { return }
+        for row in visible.location..<NSMaxRange(visible) where rows.indices.contains(row) {
+            guard case .session(_, let session) = rows[row],
+                  let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? SessionRowView else { continue }
+            cell.nameLabel.font = .systemFont(ofSize: 13, weight: session === selected ? .medium : .regular)
         }
     }
     private func showSelected() {
@@ -341,7 +367,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
             text.autoresizingMask = [.width]; cell.addSubview(text)
             return cell
         case .session(_, let session):
-            let cell = SessionRowView()
+            let cell = tableView.makeView(withIdentifier: .init("session"), owner: self) as? SessionRowView ?? SessionRowView()
             cell.nameLabel.stringValue = session.name
             cell.nameLabel.textColor = Palette.ink
             cell.icon.contentTintColor = Palette.ink.withAlphaComponent(0.65)
@@ -355,7 +381,55 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         guard !updatingSidebar else { return }
         let row = table.selectedRow
         guard row >= 0, row < rows.count, case .session(_, let session) = rows[row], session !== selected else { return }
-        unzoom(); selected = session; showSelected(); onChange?()
+        unzoom(); selected = session; updateSidebarSelection(); showSelected(); onChange?()
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard rows.indices.contains(row), case .session(_, let session) = rows[row] else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(session.id.uuidString, forType: sessionDragType)
+        return item
+    }
+    private func draggedSession(_ info: NSDraggingInfo) -> (Workspace, TerminalSession)? {
+        guard (info.draggingSource as? NSTableView) === table,
+              let value = info.draggingPasteboard.string(forType: sessionDragType),
+              let id = UUID(uuidString: value) else { return nil }
+        for workspace in workspaces {
+            if let session = workspace.sessions.first(where: { $0.id == id }) { return (workspace, session) }
+        }
+        return nil
+    }
+    private func dropTarget(row: Int, operation: NSTableView.DropOperation) -> (Workspace, Int)? {
+        guard row >= 0, row <= rows.count else { return nil }
+        if row == rows.count { return workspaces.last.map { ($0, $0.sessions.count) } }
+        switch rows[row] {
+        case .session(let workspace, let session):
+            return workspace.sessions.firstIndex(where: { $0 === session }).map { (workspace, $0) }
+        case .group(let workspace):
+            if operation == .on { return (workspace, workspace.sessions.count) }
+            if row == 0 { return (workspace, 0) }
+            switch rows[row - 1] {
+            case .group(let previous), .session(let previous, _): return (previous, previous.sessions.count)
+            }
+        }
+    }
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        guard draggedSession(info) != nil, dropTarget(row: row, operation: operation) != nil else { return [] }
+        if row < rows.count, case .session = rows[row] {
+            tableView.setDropRow(row, dropOperation: .above)
+        } else if row == 0, operation == .above {
+            tableView.setDropRow(1, dropOperation: .above)
+        }
+        return .move
+    }
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation operation: NSTableView.DropOperation) -> Bool {
+        guard let (source, session) = draggedSession(info), let (target, index) = dropTarget(row: row, operation: operation),
+              source.moveSession(session, to: target, at: index) else { return false }
+        reloadSidebar(); onChange?()
+        DispatchQueue.main.async { [weak self] in self?.focusTerminal() }
+        return true
     }
 
     @objc func newSession() {
@@ -425,12 +499,12 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     @objc func previousSession() { moveSession(-1) }
     private func moveSession(_ delta: Int) {
         let list = sessions, current = list.firstIndex(where: { $0 === selected }) ?? 0
-        unzoom(); selected = list[(current + delta + list.count) % list.count]; reloadSidebar(); showSelected(); onChange?()
+        unzoom(); selected = list[(current + delta + list.count) % list.count]; updateSidebarSelection(); showSelected(); onChange?()
     }
     @objc func selectSession(_ sender: NSMenuItem) {
         let index = sender.tag == 9 ? sessions.count - 1 : sender.tag - 1
         guard sessions.indices.contains(index) else { return }
-        unzoom(); selected = sessions[index]; reloadSidebar(); showSelected()
+        unzoom(); selected = sessions[index]; updateSidebarSelection(); showSelected()
     }
     @objc func closePane() {
         guard confirmClose(panes: [activePane]) else { return }

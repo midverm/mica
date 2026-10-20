@@ -84,6 +84,10 @@ session, rename it, or close it. The folder button adds a workspace; the plus
 button adds a session to the current workspace. Shell → Show Working Folder in
 Finder and Copy Working Directory are also available.
 
+Drag sidebar sessions to reorder them. Drop between sessions to choose their
+position, or onto a workspace heading to move them into that workspace. The order
+is saved, and dragging keeps the current shell, split layout, and scrollback.
+
 ## Build and verify
 
 Requires Xcode with Swift 6.2 or newer. All terminal library sources are included;
