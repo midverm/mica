@@ -22,6 +22,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     let id = UUID()
     private var terminalStorage: ShellView?
     private var appliedScrollback: Int?
+    private var renderingVisible = false
     var isTerminalLoaded: Bool { terminalStorage != nil }
     // Restored tabs need only their folder and name until the user opens them.
     var terminal: ShellView {
@@ -97,8 +98,17 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         }
         // Prefer the per-row glyph cache; only damaged rows are rebuilt.
         terminal.metalBufferingMode = .perRowPersistent
-        do { if started { try terminal.setUseMetal(Settings.defaults.bool(forKey: "gpu")) } }
-        catch { NSLog("Mica: using CoreGraphics because Metal initialization failed: %@", error.localizedDescription) }
+        updateRenderer()
+    }
+    func setRenderingVisible(_ visible: Bool) {
+        guard renderingVisible != visible else { return }
+        renderingVisible = visible
+        updateRenderer()
+    }
+    private func updateRenderer() {
+        guard let terminal = terminalStorage, started, !stopped else { return }
+        do { try terminal.setUseMetal(renderingVisible && Settings.defaults.bool(forKey: "gpu")) }
+        catch { NSLog("Mica: could not update Metal renderer: %@", error.localizedDescription) }
     }
     func start() {
         guard !started else { return }
@@ -112,7 +122,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         environment["TERM"] = "xterm-256color"
         environment["COLORTERM"] = "truecolor"
         environment["TERM_PROGRAM"] = "Mica"
-        environment["TERM_PROGRAM_VERSION"] = "1.0.4"
+        environment["TERM_PROGRAM_VERSION"] = "1.0.5"
         environment["TERM_SESSION_ID"] = id.uuidString
         environment["SHELL"] = Settings.shell
         if environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }

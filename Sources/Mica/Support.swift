@@ -2,7 +2,8 @@ import AppKit
 import Darwin
 import SwiftTerm
 
-let isSmokeTest = CommandLine.arguments.contains("--smoke-test")
+let isMemoryTest = CommandLine.arguments.contains("--memory-test")
+let isSmokeTest = CommandLine.arguments.contains("--smoke-test") || isMemoryTest
 
 enum Settings {
     static let defaults: UserDefaults = isSmokeTest ? UserDefaults(suiteName: "app.mica.smoke")! : .standard

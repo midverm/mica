@@ -63,6 +63,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     private var timer: Timer?
     private var allowClose = false
     private var updatingSidebar = false
+    private weak var displayedSession: TerminalSession?
     var onChange: (() -> Void)?
     var onClosed: (() -> Void)?
 
@@ -251,6 +252,10 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     }
     private func showSelected() {
         guard let selected else { return }
+        let visiblePanes = selected.zoomed ? [selected.activePane] : selected.panes
+        for pane in displayedSession?.panes ?? [] where !visiblePanes.contains(where: { $0 === pane }) {
+            pane.setRenderingVisible(false)
+        }
         terminalHost.subviews.forEach { $0.removeFromSuperview() }
         let view = selected.zoomed ? selected.activePane : selected.root
         view.removeFromSuperview()
@@ -262,7 +267,11 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         view.autoresizingMask = [.width, .height]
         view.layoutSubtreeIfNeeded()
         selected.activePane.refreshDirectory()
-        selected.panes.forEach { $0.start() }
+        for pane in selected.panes {
+            pane.setRenderingVisible(visiblePanes.contains { $0 === pane })
+            pane.start()
+        }
+        displayedSession = selected
         updateHeader(); updatePaneFocus()
         DispatchQueue.main.async { [weak self] in self?.focusTerminal() }
     }

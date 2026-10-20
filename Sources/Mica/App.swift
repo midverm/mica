@@ -39,7 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return event
         }
         NSApp.activate(ignoringOtherApps: true)
-        if isSmokeTest { SmokeTest.run(app: self) }
+        if isMemoryTest { MemoryTest.run(app: self) }
+        else if isSmokeTest { SmokeTest.run(app: self) }
     }
     @objc func newWindow() { createWindow(); save() }
     func createWindow(saved: [SavedWorkspace]? = nil) {
@@ -70,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func about() {
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Mica", .applicationVersion: "1.0.4",
+            .applicationName: "Mica", .applicationVersion: "1.0.5",
             .version: "Native macOS terminal",
             .credits: NSAttributedString(string: "A quiet place for the command line.\n\nTerminal engine: SwiftTerm\nMiguel de Icaza and contributors · MIT license")
         ])

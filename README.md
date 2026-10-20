@@ -27,6 +27,7 @@ history remain owned by your shell. No dotfiles are modified.
   paste, focus reports, IME input, links, selection, and scrollback.
 - Native Metal rendering with a per-row glyph cache and a CoreGraphics fallback.
   Output parsing happens away from the UI thread. Hidden views suspend rendering.
+  Hidden tabs release GPU renderers while keeping their shells and scrollback.
 - Dark by default, with translucent charcoal content, a flat vibrant sidebar,
   and a subtly rounded terminal pane. Session rows have no activity dots.
   AppKit's native toolbar positions the macOS window controls.
@@ -126,7 +127,8 @@ The optimized executable is about 5 MB before the icon and bundle metadata.
 Scrollback defaults to 10,000 lines and has a configurable bound. Visible windows
 check the active shell's folder every two seconds with timer tolerance. This
 timer stops when the window is occluded or hidden. Hidden terminal rendering
-also pauses; shell processes and their output continue normally. Unopened restored
+also pauses, and hidden tabs release their GPU textures and buffers; shell processes
+and their output continue normally. Unopened restored
 tabs defer terminal views and exit controls. Unchanged font and scrollback settings
 keep their existing caches and buffers. There is no permanent UI animation.
 

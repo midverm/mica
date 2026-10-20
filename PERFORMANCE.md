@@ -1,4 +1,57 @@
-# Mica 1.0.4 performance review
+# Mica performance review
+
+## 1.0.5: memory used by already-opened tabs
+
+The three-empty-tab report exposed a different allocation cost from unopened
+restored tabs. Every opened terminal retained its own Metal renderer, including
+CPU/GPU glyph atlases and drawing surfaces, after being hidden.
+
+Mica now releases the renderer for hidden tabs and focused-away split panes. The
+PTY, shell, terminal state, selection, and scrollback remain alive. Visible panes
+recreate their renderer when shown. Settings changes do not allocate renderers for
+hidden tabs. This uses SwiftTerm's existing renderer API; no engine fork or new
+dependency was needed.
+
+The isolated `--memory-test` diagnostic uses real `zsh -f` shells and Metal at
+960 × 640, a 14-point system monospace font, and 10,000 scrollback lines. The
+following are physical-footprint samples from `TASK_VM_INFO.phys_footprint`,
+not the resident-size delta used by the earlier unopened-tab benchmark.
+
+| Physical footprint | 1.0.4 | 1.0.5 release |
+| --- | ---: | ---: |
+| One opened tab | 45.49 MiB | 45.55 MiB |
+| Two opened tabs | 64.03 MiB | 46.66 MiB |
+| Three opened tabs | 82.80 MiB | 47.45 MiB |
+| Three tabs after 18 switches | 102.06 MiB | 50.13 MiB |
+| Two simultaneously visible split panes | 101.49 MiB | 51.42 MiB |
+| After closing the extra split | 95.81 MiB | 45.05 MiB |
+
+These are single runs on this Mac, not a guarantee of absolute memory use on
+other machines. The Mica process is measured, excluding child-shell processes.
+More visible panes, scrollback content, images, fonts, window sizes, and allocator
+or driver caches change the footprint. Closing a split releases its renderer;
+the system need not immediately return every cached allocation.
+
+Synchronous tab-switch setup averaged 2.21 ms before and 5.58 ms after; the new
+maximum was 7.63 ms over 18 switches. This measures the window/controller work
+before the subsequent GPU draw, not end-to-end input-to-display latency.
+
+All eight diagnostic checks pass: background output, live shells, GPU rendering on the
+selected tab and both visible split panes, and renderer release/restoration when
+tabs switch or a split enters and leaves focus mode. It writes a JSON report to
+`MICA_MEMORY_OUTPUT` (default `/tmp/mica-memory.json`) and exits automatically:
+
+```sh
+MICA_MEMORY_OUTPUT=/tmp/mica-memory.json ../Mica.app/Contents/MacOS/Mica --memory-test
+```
+
+Apple recommends reusing persistent Metal objects. Here the measured memory cost
+justified releasing hidden renderer instances; measured switch setup remained
+small with the existing API. Shared immutable pipelines remain a possible future
+optimization if profiling identifies switch cost as a problem. See
+[Apple's Metal resource guidance](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/PersistentObjects.html).
+
+## 1.0.4: unopened restored tabs and idle work
 
 Measured on this Apple Silicon Mac on 20 October 2026. This release focuses on
 restored tabs, unnecessary settings work, and hidden-window polling.
@@ -70,12 +123,11 @@ terminal views read the current settings when they are first allocated.
   parsing and rendering off the main thread. These paths remain in place.
   Source: [Metal persistent objects](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/PersistentObjects.html).
 
-Two possibilities merit profiling before implementation: sharing immutable Metal
+At the time of the 1.0.4 review, two possibilities merited profiling: sharing immutable Metal
 pipelines across panes and shipping precompiled shaders to avoid runtime shader
-compilation. Both touch the renderer or build pipeline; neither has a demonstrated
-bottleneck in this review. Repeatedly destroying background-tab renderers could
-save GPU memory but also cause tab-switch stalls and cache churn. No engine
-migration or additional dependency is justified by the measurements above.
+compilation. Both touch the renderer or build pipeline. The later 1.0.5 investigation
+measured the tradeoff of releasing background-tab renderers; its results appear
+above. No engine migration or additional dependency was needed.
 
 ## Validation
 
