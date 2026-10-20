@@ -11,8 +11,21 @@ enum SmokeTest {
             var checks: [String: Bool] = [:]
             let pane = window.activePane
             func wait(_ milliseconds: UInt64 = 500) async { try? await Task.sleep(nanoseconds: milliseconds * 1_000_000) }
-            func text(_ pane: TerminalPane) -> String { String(data: pane.terminal.getBufferAsData(), encoding: .utf8) ?? "" }
+            @MainActor func waitForPolling(_ expected: Bool) async {
+                for _ in 0..<40 {
+                    if window.isDirectoryPolling == expected { return }
+                    await wait(50)
+                }
+            }
+            @MainActor func text(_ pane: TerminalPane) -> String { String(data: pane.terminal.getBufferAsData(), encoding: .utf8) ?? "" }
             await wait(700)
+            checks["visible_window_directory_polling"] = window.isDirectoryPolling
+            window.window?.orderOut(nil)
+            await waitForPolling(false)
+            checks["hidden_window_stops_directory_polling"] = !window.isDirectoryPolling
+            window.window?.makeKeyAndOrderFront(nil)
+            await waitForPolling(true)
+            checks["visible_window_resumes_directory_polling"] = window.isDirectoryPolling
             pane.terminal.send(txt: "unsetopt PROMPT_SP; PS1='mica % '; printf '\\033[2J\\033[H'; printf 'Mica integration check\\n'; test -t 0 && test -t 1 && echo PTY_OK; stty size; printf '\\033[32mANSI_OK\\033[0m  Unicode: λ 日本語 ✓\\n'; cd /private/tmp; echo CWD_OK;\r")
             await wait()
             checks["real_pty"] = text(pane).contains("PTY_OK")
@@ -114,6 +127,7 @@ enum SmokeTest {
             do { try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: path)) }
             catch { NSLog("Smoke report write failed: %@", error.localizedDescription) }
             NSLog("Mica integration checks: %d passed / %d", checks.values.filter { $0 }.count, checks.count)
+            if ProcessInfo.processInfo.environment["MICA_SMOKE_QUIT"] == "1" { NSApp.terminate(nil) }
         }
     }
 }

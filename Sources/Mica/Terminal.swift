@@ -20,7 +20,28 @@ func shellQuote(_ path: String) -> String { "'" + path.replacingOccurrences(of: 
 @MainActor
 final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     let id = UUID()
-    let terminal: ShellView
+    private var terminalStorage: ShellView?
+    private var appliedScrollback: Int?
+    var isTerminalLoaded: Bool { terminalStorage != nil }
+    // Restored tabs need only their folder and name until the user opens them.
+    var terminal: ShellView {
+        if let terminalStorage { return terminalStorage }
+        var options = TerminalOptions()
+        options.scrollback = max(100, min(100_000, Settings.defaults.integer(forKey: "scrollback")))
+        options.cursorStyle = .steadyBlock
+        let view = ShellView(frame: NSRect(x: 0, y: 0, width: 700, height: 500), font: Settings.font, options: options)
+        terminalStorage = view
+        appliedScrollback = options.scrollback
+        view.processDelegate = self
+        view.caretViewTracksFocus = true
+        view.suspendsRenderingWhenNotVisible = true
+        view.onFocus = { [weak self] in self?.focused?() }
+        view.registerForDraggedTypes([.fileURL])
+        addSubview(view)
+        applySettings()
+        layoutTerminal()
+        return view
+    }
     var directory: String
     var title = ""
     var exited = false
@@ -30,32 +51,13 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     var changed: (() -> Void)?
     var focused: (() -> Void)?
     var didExit: (() -> Void)?
-    let exitLabel = label(size: 12)
-    let restartButton = NSButton(title: "Restart shell", target: nil, action: nil)
+    private var exitLabel: NSTextField?
+    private var restartButton: NSButton?
 
     init(directory: String) {
         self.directory = validDirectory(directory)
-        var options = TerminalOptions()
-        options.scrollback = max(100, min(100_000, Settings.defaults.integer(forKey: "scrollback")))
-        options.cursorStyle = .steadyBlock
-        terminal = ShellView(frame: NSRect(x: 0, y: 0, width: 700, height: 500), font: Settings.font, options: options)
         super.init(frame: .zero)
         wantsLayer = true
-        terminal.processDelegate = self
-        terminal.caretViewTracksFocus = true
-        terminal.suspendsRenderingWhenNotVisible = true
-        terminal.onFocus = { [weak self] in self?.focused?() }
-        terminal.registerForDraggedTypes([.fileURL])
-        addSubview(terminal)
-        exitLabel.textColor = .secondaryLabelColor
-        addSubview(exitLabel)
-        restartButton.target = self
-        restartButton.action = #selector(restart)
-        restartButton.bezelStyle = .rounded
-        addSubview(restartButton)
-        exitLabel.isHidden = true
-        restartButton.isHidden = true
-        applySettings()
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -69,13 +71,15 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     }
     private func layoutTerminal() {
         let footer: CGFloat = exited ? 38 : 0
-        terminal.frame = NSRect(x: 18, y: 14, width: max(40, bounds.width - 30), height: max(30, bounds.height - 24 - footer))
-        exitLabel.frame = NSRect(x: 20, y: bounds.height - 31, width: max(80, bounds.width - 170), height: 20)
-        restartButton.frame = NSRect(x: bounds.width - 136, y: bounds.height - 35, width: 120, height: 28)
+        terminalStorage?.frame = NSRect(x: 18, y: 14, width: max(40, bounds.width - 30), height: max(30, bounds.height - 24 - footer))
+        exitLabel?.frame = NSRect(x: 20, y: bounds.height - 31, width: max(80, bounds.width - 170), height: 20)
+        restartButton?.frame = NSRect(x: bounds.width - 136, y: bounds.height - 35, width: 120, height: 28)
     }
     func applySettings() {
+        guard let terminal = terminalStorage else { return }
         layer?.backgroundColor = NSColor.clear.cgColor
-        terminal.font = Settings.font
+        let font = Settings.font
+        if terminal.font != font { terminal.font = font }
         terminal.optionAsMetaKey = Settings.defaults.bool(forKey: "optionMeta")
         terminal.optionAsMetaKeyForFunctionalKeys = true
         // Completion warnings may emit BEL; keep them from flashing the screen.
@@ -86,7 +90,11 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         terminal.selectedTextBackgroundColor = Palette.accent.withAlphaComponent(0.22)
         terminal.selectedTextForegroundColor = Palette.ink
         terminal.installColors(Palette.ansi)
-        terminal.changeScrollback(max(100, min(100_000, Settings.defaults.integer(forKey: "scrollback"))))
+        let scrollback = max(100, min(100_000, Settings.defaults.integer(forKey: "scrollback")))
+        if scrollback != appliedScrollback {
+            terminal.changeScrollback(scrollback)
+            appliedScrollback = scrollback
+        }
         // Prefer the per-row glyph cache; only damaged rows are rebuilt.
         terminal.metalBufferingMode = .perRowPersistent
         do { if started { try terminal.setUseMetal(Settings.defaults.bool(forKey: "gpu")) } }
@@ -94,16 +102,17 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     }
     func start() {
         guard !started else { return }
+        let terminal = self.terminal
         started = true; stopped = false; exited = false
         applySettings()
-        exitLabel.isHidden = true; restartButton.isHidden = true
+        exitLabel?.isHidden = true; restartButton?.isHidden = true
         needsLayout = true
         var environment = ProcessInfo.processInfo.environment
         for key in ["XPC_SERVICE_NAME", "XPC_FLAGS", "TERM_SESSION_ID", "SWIFTTERM_METAL", "MICA_SMOKE_OUTPUT"] { environment.removeValue(forKey: key) }
         environment["TERM"] = "xterm-256color"
         environment["COLORTERM"] = "truecolor"
         environment["TERM_PROGRAM"] = "Mica"
-        environment["TERM_PROGRAM_VERSION"] = "1.0.3"
+        environment["TERM_PROGRAM_VERSION"] = "1.0.4"
         environment["TERM_SESSION_ID"] = id.uuidString
         environment["SHELL"] = Settings.shell
         if environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }
@@ -122,7 +131,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         changed?()
     }
     var hasJobs: Bool {
-        guard started, !exited, let process = terminal.process, process.running else { return false }
+        guard started, !exited, let process = terminalStorage?.process, process.running else { return false }
         let group = tcgetpgrp(process.childfd)
         return (group > 0 && group != process.shellPid) || !childProcesses(process.shellPid).isEmpty
     }
@@ -132,6 +141,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     }
     func stop() {
         guard !stopped else { return }; stopped = true
+        guard let terminal = terminalStorage else { return }
         terminal.processDelegate = nil
         if let process = terminal.process, process.running {
             let group = tcgetpgrp(process.childfd)
@@ -158,7 +168,15 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         exited = true; showExit("Could not start shell: \(error)"); changed?()
     }
     private func showExit(_ message: String) {
-        exitLabel.stringValue = message; exitLabel.isHidden = false; restartButton.isHidden = false; needsLayout = true
+        if exitLabel == nil {
+            let caption = label(size: 12)
+            caption.textColor = .secondaryLabelColor
+            addSubview(caption); exitLabel = caption
+            let button = NSButton(title: "Restart shell", target: self, action: #selector(restart))
+            button.bezelStyle = .rounded
+            addSubview(button); restartButton = button
+        }
+        exitLabel?.stringValue = message; exitLabel?.isHidden = false; restartButton?.isHidden = false; needsLayout = true
     }
 }
 

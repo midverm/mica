@@ -108,12 +108,11 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         }
         selected = workspaces.first!.sessions.first!
         reloadSidebar(); showSelected()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
-        timer?.tolerance = 0.7
         applySettings()
     }
     required init?(coder: NSCoder) { fatalError() }
     var sessions: [TerminalSession] { workspaces.flatMap(\.sessions) }
+    var isDirectoryPolling: Bool { timer?.isValid == true }
     var snapshot: [SavedWorkspace] { workspaces.map(\.saved) }
     var activePane: TerminalPane { selected.activePane }
     var sidebarSelectionMatchesSession: Bool {
@@ -213,6 +212,19 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     }
     func windowDidResize(_ notification: Notification) { layoutInterface() }
     func windowDidBecomeKey(_ notification: Notification) { focusTerminal() }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard selected != nil else { return }
+        guard window?.occlusionState.contains(.visible) == true else {
+            timer?.invalidate(); timer = nil
+            return
+        }
+        guard timer == nil else { return }
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        timer?.tolerance = 0.7
+    }
 
     private func wire(_ session: TerminalSession) {
         for pane in session.panes { wire(pane, session: session) }
@@ -276,7 +288,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         }
     }
     private func refresh() {
-        guard window?.isVisible == true else { return }
+        guard window?.occlusionState.contains(.visible) == true else { return }
         let previousDirectory = activePane.directory
         activePane.refreshDirectory()
         if previousDirectory != activePane.directory { reloadSidebar(); updateHeader(); onChange?() }

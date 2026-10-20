@@ -40,7 +40,8 @@ history remain owned by your shell. No dotfiles are modified.
 - Close confirmation when foreground, background, or suspended jobs are present.
   Shell exit leaves its output visible with an exit status and a restart button.
 - Workspace names, session names, folders, and settings persist locally.
-  Restored sessions start their shells when opened.
+  Restored sessions allocate their terminal views and start their shells when opened.
+  Windows open at 960 × 640 by default and remember later resizing.
 
 SSH, vim, less, top, tmux, and other terminal applications run through the PTY
 using their normal executables. Mica does not bundle those programs. Remote SSH
@@ -122,9 +123,15 @@ Quit that test instance before opening the app for ordinary use.
 ## Performance and practical limits
 
 The optimized executable is about 5 MB before the icon and bundle metadata.
-Scrollback defaults to 10,000 lines and has a configurable bound. The sidebar
-checks activity/folders every two seconds with timer tolerance, rather than
-scanning output on every frame. There is no permanent UI animation.
+Scrollback defaults to 10,000 lines and has a configurable bound. Visible windows
+check the active shell's folder every two seconds with timer tolerance. This
+timer stops when the window is occluded or hidden. Hidden terminal rendering
+also pauses; shell processes and their output continue normally. Unopened restored
+tabs defer terminal views and exit controls. Unchanged font and scrollback settings
+keep their existing caches and buffers. There is no permanent UI animation.
+
+See [PERFORMANCE.md](PERFORMANCE.md) for measured allocation changes and the
+performance research behind this release.
 
 The parser benchmark is an in-memory throughput check, not an end-to-end drawing
 or keystroke latency measurement. See the accompanying verification report for
