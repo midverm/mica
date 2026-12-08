@@ -314,7 +314,8 @@ final class CellArena {
     private static let defaultGraphemeCapacity = Int(UInt16.max)
 
     private let attributeCapacity: Int
-    private let attributes: UnsafeMutablePointer<Attribute>
+    private var allocatedAttributeCapacity: Int
+    private var attributes: UnsafeMutablePointer<Attribute>
     private var attributeCountValue = 1
     private var attributeIdentifiers: [InternedAttributeKey: UInt16] = [:]
 
@@ -338,6 +339,7 @@ final class CellArena {
         var identifierPlusOne: UInt32
     }
     private static let attributeCacheSize = 1 << 10
+    private static let initialAttributeCapacity = 64
     @exclusivity(unchecked) private var attributeCache: [AttributeCacheEntry]
 
 #if DEBUG
@@ -350,12 +352,22 @@ final class CellArena {
     private let snapshotSourceIdentity: Identity?
     private let isSnapshotCopy: Bool
 
+    private static func initialAllocatedCapacity(forCount count: Int, maxCapacity: Int) -> Int {
+        let limit = maxCapacity + 1
+        var capacity = min(limit, initialAttributeCapacity)
+        while capacity < count && capacity < limit {
+            capacity = min(limit, capacity * 2)
+        }
+        return max(1, capacity)
+    }
+
     init(styleCapacity: Int = Int(UInt16.max),
          graphemeCapacity: Int = CellArena.defaultGraphemeCapacity) {
         snapshotSourceIdentity = nil
         isSnapshotCopy = false
         attributeCapacity = min(max(styleCapacity, 0), Int(UInt16.max))
-        attributes = .allocate(capacity: attributeCapacity + 1)
+        allocatedAttributeCapacity = Self.initialAllocatedCapacity(forCount: 1, maxCapacity: attributeCapacity)
+        attributes = .allocate(capacity: allocatedAttributeCapacity)
         attributes.initialize(to: CharData.defaultAttr)
         attributeIdentifiers[InternedAttributeKey(CharData.defaultAttr)] = 0
         attributeCache = Self.makeAttributeCache()
@@ -376,19 +388,17 @@ final class CellArena {
         snapshotSourceIdentity = source.identity
         isSnapshotCopy = true
 
-        // Keep the pointer stable for the lifetime of this snapshot arena.
-        // A terminal arena has a fixed identifier capacity, so later refreshes
-        // can append only the newly published entries without copying the
-        // existing prefix again.
         attributeCapacity = source.attributeCapacity
-        attributes = .allocate(capacity: attributeCapacity + 1)
+        allocatedAttributeCapacity = Self.initialAllocatedCapacity(
+            forCount: source.attributeCountValue,
+            maxCapacity: attributeCapacity)
+        attributes = .allocate(capacity: allocatedAttributeCapacity)
         attributes.initialize(from: source.attributes,
                               count: source.attributeCountValue)
         attributeCountValue = source.attributeCountValue
-        // Snapshot rows decode existing cells. Keep only the default reverse
-        // lookup that the out-of-range blank-cell path can request.
-        attributeIdentifiers = [InternedAttributeKey(CharData.defaultAttr): 0]
-        attributeCache = Self.makeAttributeCache()
+        // Snapshot rows decode existing cells and never intern new attributes.
+        attributeIdentifiers = [:]
+        attributeCache = []
 
         graphemeCapacity = source.graphemeCapacity
         graphemeBlockCapacity = source.graphemeBlockCapacity
@@ -410,6 +420,20 @@ final class CellArena {
         snapshotAttributeEntriesCopied = source.attributeCountValue
         snapshotGraphemeEntriesCopied = Int(source.graphemeCountValue)
 #endif
+    }
+
+    private func growAttributes(toAtLeast needed: Int) {
+        let limit = attributeCapacity + 1
+        var newCapacity = max(1, allocatedAttributeCapacity)
+        while newCapacity < needed && newCapacity < limit {
+            newCapacity = min(limit, newCapacity * 2)
+        }
+        guard newCapacity > allocatedAttributeCapacity else { return }
+        let newBuffer = UnsafeMutablePointer<Attribute>.allocate(capacity: newCapacity)
+        newBuffer.moveInitialize(from: attributes, count: attributeCountValue)
+        attributes.deallocate()
+        attributes = newBuffer
+        allocatedAttributeCapacity = newCapacity
     }
 
     /// Captures the currently published identifiers. Call while the terminal
@@ -436,6 +460,9 @@ final class CellArena {
 
         let newAttributeCount = source.attributeCountValue - attributeCountValue
         if newAttributeCount > 0 {
+            if source.attributeCountValue > allocatedAttributeCapacity {
+                growAttributes(toAtLeast: source.attributeCountValue)
+            }
             attributes.advanced(by: attributeCountValue).initialize(
                 from: source.attributes.advanced(by: attributeCountValue),
                 count: newAttributeCount)
@@ -515,6 +542,9 @@ final class CellArena {
         if key.word0 == 0, key.word1 == 0 {
             return 0
         }
+        guard !isSnapshotCopy else {
+            return nil
+        }
         let slot = Self.attributeCacheSlot(key)
         let cached = attributeCache[slot]
         if cached.identifierPlusOne != 0, cached.word0 == key.word0, cached.word1 == key.word1 {
@@ -525,11 +555,11 @@ final class CellArena {
                                                        identifierPlusOne: UInt32(identifier) + 1)
             return identifier
         }
-        guard !isSnapshotCopy else {
-            return nil
-        }
         guard attributeCountValue <= attributeCapacity else {
             return nil
+        }
+        if attributeCountValue >= allocatedAttributeCapacity {
+            growAttributes(toAtLeast: attributeCountValue + 1)
         }
 
         let identifier = UInt16(attributeCountValue)

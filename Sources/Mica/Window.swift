@@ -9,38 +9,688 @@ private enum SidebarRow {
 private let sessionDragType = NSPasteboard.PasteboardType("app.mica.terminal.session")
 
 private enum ToolbarID {
-    static let sidebar = NSToolbarItem.Identifier("sidebar")
-    static let newSession = NSToolbarItem.Identifier("newSession")
+    static let leadingControls = NSToolbarItem.Identifier("leadingControls")
     static let session = NSToolbarItem.Identifier("session")
     static let find = NSToolbarItem.Identifier("find")
     static let split = NSToolbarItem.Identifier("split")
 }
 
-private final class SessionRowView: NSTableCellView {
-    let icon = NSImageView(image: NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)!)
-    let nameLabel = label(size: 13)
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        identifier = .init("session")
-        icon.contentTintColor = .secondaryLabelColor
-        addSubview(icon); addSubview(nameLabel)
-        imageView = icon; textField = nameLabel
+private final class ToolbarIconButton: NSButton {
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+
+    init(symbol: String, pointSize: CGFloat = 17.5, help: String, target: AnyObject?, action: Selector) {
+        super.init(frame: .zero)
+        self.image = configuredSymbol(symbol, pointSize: pointSize, weight: .regular, description: help)
+        self.title = ""
+        self.imagePosition = .imageOnly
+        self.bezelStyle = .accessoryBarAction
+        self.isBordered = false
+        self.target = target
+        self.action = action
+        self.toolTip = help
+        self.setAccessibilityLabel(help)
+        self.wantsLayer = true
+        self.layer?.cornerRadius = 14
+        self.layer?.cornerCurve = .continuous
+        self.layer?.masksToBounds = true
     }
     required init?(coder: NSCoder) { fatalError() }
+
     override func layout() {
         super.layout()
-        icon.frame = NSRect(x: 12, y: 12, width: 14, height: 14)
-        nameLabel.frame = NSRect(x: 36, y: 9, width: bounds.width - 48, height: 20)
+        layer?.cornerRadius = min(bounds.width, bounds.height) / 2
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateHighlight(animated: true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateHighlight(animated: true)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil && isHovered {
+            isHovered = false
+            updateHighlight(animated: false)
+        }
+    }
+
+    override func highlight(_ flag: Bool) {
+        super.highlight(flag)
+        updateHighlight(animated: false)
+    }
+
+    func updateHighlight(animated: Bool = false) {
+        contentTintColor = Palette.dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.88)
+        let bg: NSColor
+        if isHighlighted {
+            bg = Palette.dark ? NSColor.white.withAlphaComponent(0.20) : NSColor.black.withAlphaComponent(0.14)
+        } else if isHovered {
+            bg = Palette.dark ? NSColor.white.withAlphaComponent(0.11) : NSColor.black.withAlphaComponent(0.08)
+        } else {
+            bg = .clear
+        }
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.14
+                context.allowsImplicitAnimation = true
+                layer?.backgroundColor = bg.cgColor
+            }
+        } else {
+            layer?.backgroundColor = bg.cgColor
+        }
     }
 }
 
+private final class PassthroughVisualEffectView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private final class SidebarDivider: NSView {
+    var onResize: ((CGFloat) -> Void)?
+    var onFinishResize: (() -> Void)?
+    private var lastMouseX: CGFloat = 0
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+    override func mouseDown(with event: NSEvent) {
+        lastMouseX = event.locationInWindow.x
+    }
+    override func mouseDragged(with event: NSEvent) {
+        let x = event.locationInWindow.x
+        onResize?(x - lastMouseX)
+        lastMouseX = x
+    }
+    override func mouseUp(with event: NSEvent) {
+        onFinishResize?()
+    }
+}
+
+private func makeFooterFadeMask(height: CGFloat) -> NSImage {
+    let sideFade: CGFloat = 16
+    let peak = NSColor.black.withAlphaComponent(0.8)
+    let vertical = NSGradient(colorsAndLocations: (.clear, 0), (peak, 0.24),
+                              (peak, 0.36), (NSColor.black.withAlphaComponent(0.3), 0.65), (.clear, 1))
+    let horizontal = NSImage(size: NSSize(width: sideFade * 2 + 1, height: height), flipped: false) { rect in
+        let gradient = NSGradient(colorsAndLocations: (.clear, 0), (.black, sideFade / rect.width),
+                                  (.black, 1 - sideFade / rect.width), (.clear, 1))
+        gradient?.draw(from: NSPoint(x: rect.minX, y: rect.midY),
+                       to: NSPoint(x: rect.maxX, y: rect.midY), options: [])
+        return true
+    }
+    let mask = NSImage(size: horizontal.size, flipped: false) { rect in
+        vertical?.draw(from: NSPoint(x: rect.midX, y: rect.minY),
+                       to: NSPoint(x: rect.midX, y: rect.maxY), options: [])
+        horizontal.draw(in: rect, from: .zero, operation: .destinationIn, fraction: 1)
+        return true
+    }
+    mask.capInsets = NSEdgeInsets(top: 0, left: sideFade, bottom: 0, right: sideFade)
+    return mask
+}
+
+private struct SymbolCacheKey: Hashable {
+    let name: String
+    let pointSize: CGFloat
+    let weightRaw: CGFloat
+}
+
+@MainActor
+private var symbolImageCache: [SymbolCacheKey: NSImage] = [:]
+
+@MainActor
+private func configuredSymbol(_ name: String, pointSize: CGFloat = 13.5, weight: NSFont.Weight = .medium, description: String? = nil) -> NSImage {
+    let key = SymbolCacheKey(name: name, pointSize: pointSize, weightRaw: weight.rawValue)
+    if let cached = symbolImageCache[key] {
+        return cached
+    }
+    let base = NSImage(systemSymbolName: name, accessibilityDescription: description)
+        ?? NSImage(systemSymbolName: "folder", accessibilityDescription: description)!
+    let configured = base.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)) ?? base
+    symbolImageCache[key] = configured
+    return configured
+}
+
+private func resolveDirectorySymbol(for dir: String) -> String {
+    if dir == userHomePath { return "house" }
+    if dir == userHomePath + "/Desktop" { return "macwindow" }
+    if dir == userHomePath + "/Downloads" { return "arrow.down.circle" }
+    if dir == userHomePath + "/Documents" { return "doc" }
+    if dir == "/Applications" || dir == userHomePath + "/Applications" { return "square.grid.2x2" }
+
+    let fm = FileManager.default
+    let url = URL(fileURLWithPath: dir)
+    if fm.fileExists(atPath: url.appendingPathComponent("Package.swift").path) {
+        return "swift"
+    }
+    for marker in ["package.json", "Cargo.toml", "pyproject.toml", "requirements.txt", "go.mod", "Makefile", "CMakeLists.txt", "pom.xml", "build.gradle"] {
+        if fm.fileExists(atPath: url.appendingPathComponent(marker).path) {
+            return "chevron.left.forwardslash.chevron.right"
+        }
+    }
+    for marker in ["Dockerfile", "docker-compose.yml", "compose.yaml", "compose.yml"] {
+        if fm.fileExists(atPath: url.appendingPathComponent(marker).path) {
+            return "shippingbox"
+        }
+    }
+    if fm.fileExists(atPath: url.appendingPathComponent(".git").path) {
+        return "arrow.triangle.branch"
+    }
+    return "folder"
+}
+
+private func agentLogo(for command: String) -> String? {
+    switch command {
+    case "opencode", "opencode-darwin-arm64", "opencode-darwin-x64": return "logo:opencode"
+    case "claude", "claude-code": return "logo:claude-color"
+    case "codex", "codex-aarch64-apple-darwin", "codex-x86_64-apple-darwin": return "logo:codex-color"
+    case "gpt", "chatgpt": return "logo:openai"
+    case "gemini", "gemini-cli": return "logo:gemini-color"
+    case "copilot", "github-copilot": return "logo:githubcopilot"
+    case "cursor", "cursor-agent": return "logo:cursor"
+    case "aider": return "logo:aider"
+    case "goose": return "logo:goose"
+    case "amp": return "logo:amp-color"
+    case "qwen", "qwen-code": return "logo:qwen-color"
+    default: return nil
+    }
+}
+
+@MainActor
+private var agentLogoCache: [String: NSImage] = [:]
+
+@MainActor
+private func sessionIcon(_ name: String) -> NSImage {
+    guard name.hasPrefix("logo:") else { return configuredSymbol(name, pointSize: 12.5, weight: .medium) }
+    if let cached = agentLogoCache[name] { return cached }
+    let asset = String(name.dropFirst("logo:".count))
+    let url = Bundle.module.url(forResource: asset, withExtension: "png", subdirectory: "AgentLogos")
+    guard let url, let image = NSImage(contentsOf: url) else {
+        return configuredSymbol("hammer", pointSize: 12.5, weight: .medium)
+    }
+    image.size = NSSize(width: 15, height: 15)
+    image.isTemplate = asset != "aider" && !asset.hasSuffix("-color")
+    agentLogoCache[name] = image
+    return image
+}
+
+@MainActor
+private func sessionSymbol(for session: TerminalSession) -> (name: String, isActive: Bool, isExited: Bool) {
+    let pane = session.activePane
+    if pane.exited { return ("exclamationmark.triangle", false, true) }
+
+    let title = pane.title.lowercased()
+    if let proc = pane.activeProcessName?.lowercased() {
+        let base = proc.split(separator: "/").last.map(String.init) ?? proc
+        let isShell = ["zsh", "-zsh", "bash", "-bash", "sh", "fish", "nu", "dash", "ksh", "tcsh", "csh", "login"].contains(base)
+        if !isShell {
+            if let icon = agentLogo(for: base) { return (icon, true, false) }
+            let isGenericRuntime = ["node", "bun", "deno", "mainthread", "npm", "npx"].contains(base)
+                || base.hasPrefix("python")
+                || base.first?.isNumber == true
+            if isGenericRuntime {
+                let words = title.split { !$0.isLetter && !$0.isNumber && $0 != "-" }
+                for word in words {
+                    if let icon = agentLogo(for: String(word)) { return (icon, true, false) }
+                }
+            }
+            if session.panes.count > 1 { return ("rectangle.split.2x1", true, false) }
+            if isGenericRuntime {
+                if title.contains("nvim") || title.contains("vim") || title.contains("helix") {
+                    return ("doc.text", true, false)
+                }
+                if title.contains("lazygit") || title.contains("tig") {
+                    return ("arrow.triangle.branch", true, false)
+                }
+                if title.contains("htop") || title.contains("btop") {
+                    return ("waveform.path.ecg", true, false)
+                }
+            }
+            switch base {
+            case "vim", "nvim", "vi", "nano", "emacs", "hx", "micro", "pico", "code", "zed":
+                return ("doc.text", true, false)
+            case "ssh", "mosh", "scp", "sftp", "telnet", "nc", "curl", "wget", "tailscale", "ping", "traceroute", "ngrok", "cloudflared":
+                return ("network", true, false)
+            case "git", "lazygit", "tig", "gh", "jj", "hg":
+                return ("arrow.triangle.branch", true, false)
+            case "docker", "podman", "kubectl", "k9s", "helm", "terraform", "tofu":
+                return ("shippingbox", true, false)
+            case "top", "htop", "btop", "glances", "nvtop", "asitop", "bmon":
+                return ("waveform.path.ecg", true, false)
+            case "man", "less", "more", "bat":
+                return ("book", true, false)
+            case "psql", "sqlite3", "mysql", "redis-cli", "mongosh", "duckdb":
+                return ("cylinder", true, false)
+            case "swift", "swiftc", "cargo", "rustc", "xcodebuild", "make", "cmake", "ninja", "go", "node", "npm", "pnpm", "yarn", "bun", "python", "python3", "uv", "pip", "ruby", "deno", "java", "javac", "gradle", "mvn":
+                return ("chevron.left.forwardslash.chevron.right", true, false)
+            default:
+                return ("hammer", true, false)
+            }
+        }
+    }
+
+    if session.panes.count > 1 { return ("rectangle.split.2x1", pane.hasJobs, false) }
+    let dir = pane.directory
+    if pane.cachedDirectoryForSymbol != dir {
+        pane.cachedDirectoryForSymbol = dir
+        pane.cachedDirectorySymbol = resolveDirectorySymbol(for: dir)
+    }
+    return (pane.cachedDirectorySymbol, false, false)
+}
+
+private extension NSView {
+    var sidebarScrollerRightPad: CGFloat {
+        enclosingScrollView?.scrollerStyle == .legacy ? 0 : 9
+    }
+}
+
+private final class WorkspaceRowView: NSTableCellView {
+    let titleLabel = label(size: 11, weight: .semibold)
+    let countLabel = label(size: 10.5, weight: .medium)
+    var topInset: CGFloat = 0
+    private var lastTitle = ""
+    private var lastCount = ""
+    private var lastDark: Bool?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        identifier = .init("workspace")
+        titleLabel.lineBreakMode = .byTruncatingTail
+        countLabel.alignment = .right
+        addSubview(titleLabel)
+        addSubview(countLabel)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(name: String, count: Int, topInset: CGFloat) {
+        if self.topInset != topInset {
+            self.topInset = topInset
+            needsLayout = true
+        }
+        if lastTitle != name {
+            lastTitle = name
+            titleLabel.stringValue = name
+        }
+        let countText = "\(count)"
+        if lastCount != countText {
+            lastCount = countText
+            countLabel.stringValue = countText
+        }
+        let isDark = Palette.dark
+        if lastDark != isDark {
+            lastDark = isDark
+            titleLabel.textColor = Palette.ink.withAlphaComponent(isDark ? 0.68 : 0.80)
+            countLabel.textColor = Palette.ink.withAlphaComponent(isDark ? 0.42 : 0.62)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let scrollerPad = sidebarScrollerRightPad
+        let centerY = topInset + (bounds.height - topInset) / 2
+        countLabel.frame = NSRect(x: bounds.width - 35 - scrollerPad, y: round(centerY - 7.5), width: 26, height: 15)
+        titleLabel.frame = NSRect(x: 9, y: round(centerY - 8), width: max(40, bounds.width - 47 - scrollerPad), height: 16)
+    }
+}
+
+private final class LoadingDotsView: NSView {
+    private var dots: [CALayer] = []
+    private var isAnimating = false
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        let dotSize: CGFloat = 4
+        let gap: CGFloat = 3
+        for index in 0..<3 {
+            let dot = CALayer()
+            dot.bounds = CGRect(x: 0, y: 0, width: dotSize, height: dotSize)
+            dot.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+            dot.position = CGPoint(x: CGFloat(index) * (dotSize + gap) + dotSize / 2, y: 3)
+            dot.cornerRadius = dotSize / 2
+            dot.opacity = 0.28
+            layer?.addSublayer(dot)
+            dots.append(dot)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func updateColor(_ color: NSColor) {
+        let cg = color.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for dot in dots {
+            dot.backgroundColor = cg
+        }
+        CATransaction.commit()
+    }
+
+    func setAnimating(_ active: Bool) {
+        let shouldAnimate = active && window != nil && !isHidden
+        guard isAnimating != shouldAnimate else { return }
+        isAnimating = shouldAnimate
+        if shouldAnimate {
+            let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+            for (index, dot) in dots.enumerated() {
+                let anim = CAKeyframeAnimation(keyPath: "opacity")
+                anim.values = [0.24, 0.72, 0.24, 0.24]
+                anim.keyTimes = [0.0, 0.28, 0.56, 1.0]
+                anim.timingFunctions = [timing, timing, timing]
+                anim.duration = 1.2
+                anim.repeatCount = .infinity
+                anim.timeOffset = Double(2 - index) * 0.18
+                anim.isRemovedOnCompletion = false
+                dot.add(anim, forKey: "pulse")
+            }
+        } else {
+            for dot in dots {
+                dot.removeAnimation(forKey: "pulse")
+            }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            setAnimating(false)
+        } else if !isHidden {
+            setAnimating(true)
+        }
+    }
+}
+
+private final class SessionRowView: NSTableCellView {
+    let icon = NSImageView(image: configuredSymbol("folder", pointSize: 12.5, weight: .medium))
+    let nameLabel = label(size: 12.5)
+    let closeButton: NSButton
+    private let loadingDots = LoadingDotsView(frame: NSRect(x: 0, y: 0, width: 18, height: 6))
+    var onClose: (() -> Void)?
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+    private var isRunning = false
+    private var lastSymbolKey = ""
+    private var lastTitle = ""
+    private var lastDirectory = ""
+    private var lastDarkState: Bool?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        closeButton = NSButton(image: configuredSymbol("xmark", pointSize: 9.5, weight: .semibold, description: "Close session"), target: nil, action: nil)
+        super.init(frame: frame)
+        identifier = .init("session")
+        icon.contentTintColor = .secondaryLabelColor
+        icon.imageScaling = .scaleProportionallyDown
+        nameLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        loadingDots.isHidden = true
+        closeButton.bezelStyle = .accessoryBarAction
+        closeButton.isBordered = false
+        closeButton.target = self
+        closeButton.action = #selector(closeTapped)
+        closeButton.toolTip = "Close session"
+        closeButton.isHidden = true
+        addSubview(icon)
+        addSubview(nameLabel)
+        addSubview(loadingDots)
+        addSubview(closeButton)
+        imageView = icon
+        textField = nameLabel
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func closeTapped() { onClose?() }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isRunning = false
+        loadingDots.isHidden = true
+        loadingDots.setAnimating(false)
+        setHovered(false)
+        onClose = nil
+        lastSymbolKey = ""
+        lastTitle = ""
+        lastDirectory = ""
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            setHovered(false)
+            loadingDots.setAnimating(false)
+        } else {
+            loadingDots.setAnimating(isRunning)
+        }
+    }
+
+    func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        closeButton.isHidden = !hovered
+        needsLayout = true
+    }
+
+    func updateAppearance(selected: Bool, symbol: (name: String, isActive: Bool, isExited: Bool), tint: NSColor) {
+        let isDark = Palette.dark
+        let symbolKey = "\(symbol.name)|\(symbol.isActive)|\(symbol.isExited)|\(selected)|\(isDark)"
+        if lastSymbolKey != symbolKey {
+            lastSymbolKey = symbolKey
+            if isRunning != symbol.isActive {
+                isRunning = symbol.isActive
+                loadingDots.isHidden = !isRunning
+                needsLayout = true
+            }
+            icon.image = sessionIcon(symbol.name)
+            icon.contentTintColor = tint
+            nameLabel.textColor = selected ? Palette.ink : Palette.ink.withAlphaComponent(isDark ? 0.82 : 0.92)
+            loadingDots.updateColor(Palette.ink.withAlphaComponent(selected ? 0.95 : 0.85))
+            loadingDots.setAnimating(isRunning)
+        }
+        if lastDarkState != isDark {
+            lastDarkState = isDark
+            closeButton.contentTintColor = Palette.ink.withAlphaComponent(0.55)
+        }
+    }
+
+    func configure(name: String, directory: String, selected: Bool, symbol: (name: String, isActive: Bool, isExited: Bool), tint: NSColor, onClose: (() -> Void)? = nil) {
+        var needsA11y = false
+        if lastTitle != name {
+            lastTitle = name
+            nameLabel.stringValue = name
+            needsA11y = true
+        }
+        if lastDirectory != directory {
+            lastDirectory = directory
+            nameLabel.toolTip = directory
+            needsA11y = true
+        }
+        if needsA11y {
+            setAccessibilityLabel("\(name), \(abbreviatedPath(directory))")
+        }
+        if let onClose { self.onClose = onClose }
+        updateAppearance(selected: selected, symbol: symbol, tint: tint)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
+
+    override func layout() {
+        super.layout()
+        let scrollerPad = sidebarScrollerRightPad
+        let iconSize: CGFloat = 15
+        icon.frame = NSRect(x: 9, y: round((bounds.height - iconSize) / 2), width: iconSize, height: iconSize)
+        closeButton.frame = NSRect(x: bounds.width - 25 - scrollerPad, y: round((bounds.height - 18) / 2), width: 18, height: 18)
+        let dotsX = (isHovered ? (bounds.width - 48) : (bounds.width - 28)) - scrollerPad
+        loadingDots.frame = NSRect(x: dotsX, y: round((bounds.height - 6) / 2), width: 18, height: 6)
+        let trailing: CGFloat
+        if isHovered {
+            trailing = (isRunning ? 54 : 30) + scrollerPad
+        } else {
+            trailing = (isRunning ? 34 : 10) + scrollerPad
+        }
+        let textHeight = max(16, ceil(nameLabel.intrinsicContentSize.height))
+        nameLabel.frame = NSRect(x: 30, y: (bounds.height - textHeight) / 2 + 1.5, width: max(40, bounds.width - 30 - trailing), height: textHeight)
+    }
+}
+
+private final class GroupRow: NSTableRowView {
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+    override func drawSelection(in dirtyRect: NSRect) {}
+    override func drawBackground(in dirtyRect: NSRect) {}
+}
+
 private final class SelectionRow: NSTableRowView {
+    private var glassView: NSView?
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+    private var lastDarkAppearance: Bool?
+
     // The custom selection is translucent, so keep template icons in their
     // normal tint instead of AppKit's emphasized (white) selection style.
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isHovered = false
+        alphaValue = 1.0
+        updatePill()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { setHovered(false) }
+    }
+
+    override var isSelected: Bool {
+        didSet {
+            if oldValue != isSelected { updatePill() }
+        }
+    }
+
+    func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        updatePill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
+
+    override func layout() {
+        super.layout()
+        layoutGlass()
+    }
+
+    private func pillRect() -> NSRect {
+        let rightInset = 1 + sidebarScrollerRightPad
+        return NSRect(
+            x: bounds.minX + 1,
+            y: bounds.minY + 3,
+            width: max(0, bounds.width - 1 - rightInset),
+            height: max(0, bounds.height - 6)
+        )
+    }
+
+    private func layoutGlass() {
+        guard let glassView else { return }
+        let pillFrame = pillRect()
+        glassView.frame = pillFrame
+        if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
+            glass.cornerRadius = floor(pillFrame.height / 2)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        lastDarkAppearance = nil
+        updatePill()
+    }
+
+    private func updatePill() {
+        if #available(macOS 26.0, *) {
+            if isSelected || isHovered {
+                let glass: NSGlassEffectView
+                if let existing = glassView as? NSGlassEffectView {
+                    glass = existing
+                } else {
+                    let created = NSGlassEffectView()
+                    created.style = .regular
+                    created.tintColor = nil
+                    addSubview(created, positioned: .below, relativeTo: nil)
+                    glassView = created
+                    glass = created
+                    lastDarkAppearance = nil
+                    layoutGlass()
+                }
+                let isDark = Palette.dark
+                if lastDarkAppearance != isDark {
+                    lastDarkAppearance = isDark
+                    glass.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+                }
+                glass.isHidden = false
+                glass.alphaValue = isSelected ? 1.0 : 0.55
+            } else if let glass = glassView {
+                glass.removeFromSuperview()
+                glassView = nil
+                lastDarkAppearance = nil
+            }
+        } else {
+            needsDisplay = true
+        }
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 8, yRadius: 8)
-        (Palette.dark ? NSColor.white.withAlphaComponent(0.10) : NSColor.black.withAlphaComponent(0.055)).setFill()
+        if #available(macOS 26.0, *), glassView != nil { return }
+        let pillFrame = pillRect()
+        let radius = floor(pillFrame.height / 2)
+        let path = NSBezierPath(roundedRect: pillFrame, xRadius: radius, yRadius: radius)
+        (Palette.dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.06)).setFill()
+        path.fill()
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        if #available(macOS 26.0, *), glassView != nil { return }
+        guard !isSelected && isHovered else { return }
+        let pillFrame = pillRect()
+        let radius = floor(pillFrame.height / 2)
+        let path = NSBezierPath(roundedRect: pillFrame, xRadius: radius, yRadius: radius)
+        (Palette.dark ? NSColor.white.withAlphaComponent(0.045) : NSColor.black.withAlphaComponent(0.035)).setFill()
         path.fill()
     }
 }
@@ -52,35 +702,42 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     private var rows: [SidebarRow] = []
     private let canvas = FlippedView()
     private let backdrop = NSVisualEffectView()
-    private let sidebar = NSView()
+    private let sidebarContainer: NSView
+    private let sidebar = FlippedView()
+    private let sidebarDivider = SidebarDivider()
     private let content = FlippedView()
     private let terminalHost = FlippedView()
-    private let titleLabel = label(size: 14, weight: .semibold)
-    private let directoryLabel = label(size: 12)
+    private let sessionHeader = NSView()
+    private let titleLabel = label(size: 13, weight: .medium)
     private let statusLabel = label(size: 11)
     private let table = NSTableView()
     private let scroll = NSScrollView()
-    private let sidebarToggle: NSButton
-    private let newButton: NSButton
-    private let folderButton: NSButton
     private let settingsButton: NSButton
-    private let searchButton: NSButton
-    private let splitButton: NSButton
+    private let footerBlur = PassthroughVisualEffectView()
+    private let footerBlurHeight: CGFloat = 84
+    private let scrollMaskLayer = CAGradientLayer()
+    private let leadingGlassBar = FlippedView(frame: NSRect(x: 0, y: 0, width: 124, height: 36))
+    private var leadingGlassEffect: NSView?
+    private var leadingButtons: [ToolbarIconButton] = []
     private var sidebarVisible = true
+    private var preferredSidebarWidth = CGFloat(Settings.defaults.double(forKey: "sidebarWidth"))
     private var timer: Timer?
     private var allowClose = false
     private var updatingSidebar = false
+    private var draggingRow: Int?
+    private var sessionMaxWidthConstraint: NSLayoutConstraint?
+    private var lastHeaderSymbol = ""
+    private var lastHeaderTitle = ""
+    private var lastHeaderDirectory = ""
+    private var lastHeaderStatus = ""
     private weak var displayedSession: TerminalSession?
     var onChange: (() -> Void)?
     var onClosed: (() -> Void)?
 
     init(saved: [SavedWorkspace]? = nil) {
-        sidebarToggle = symbolButton("sidebar.left", help: "Toggle sidebar (⌘B)", target: nil, action: #selector(toggleSidebar))
-        newButton = symbolButton("plus", help: "New session (⌘T)", target: nil, action: #selector(newSession))
-        folderButton = symbolButton("folder.badge.plus", help: "Open workspace (⌘O)", target: nil, action: #selector(openWorkspace))
-        settingsButton = symbolButton("gearshape", help: "Settings (⌘,)", target: nil, action: #selector(openSettings))
-        searchButton = symbolButton("magnifyingglass", help: "Find (⌘F)", target: nil, action: #selector(find))
-        splitButton = symbolButton("rectangle.split.2x1", help: "Split right (⌘D)", target: nil, action: #selector(splitRight))
+        sidebarContainer = FlippedView()
+        settingsButton = glassButton("gearshape", help: "Settings (⌘,)", circle: true, target: nil, action: #selector(openSettings))
+        settingsButton.image = configuredSymbol("gearshape", pointSize: 13.5, weight: .medium, description: "Settings (⌘,)")
         let window = TerminalNSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: window)
@@ -114,12 +771,12 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
                 workspace.sessions.append(tab); wire(tab)
             }
         } else {
-            let workspace = Workspace(name: "Personal", directory: FileManager.default.homeDirectoryForCurrentUser.path)
+            let workspace = Workspace(name: "Personal", directory: userHomePath)
             let session = TerminalSession(directory: workspace.directory)
             workspace.sessions.append(session); workspaces = [workspace]; wire(session)
         }
         selected = sessions.first!
-        reloadSidebar(); showSelected()
+        showSelected()
         applySettings()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -134,18 +791,26 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
 
     private func buildInterface() {
         backdrop.material = .underWindowBackground; backdrop.blendingMode = .behindWindow; backdrop.state = .active
-        canvas.addSubview(backdrop); canvas.addSubview(content); canvas.addSubview(sidebar)
+        canvas.addSubview(backdrop); canvas.addSubview(content); canvas.addSubview(sidebarContainer)
+        canvas.addSubview(sidebarDivider)
+        sidebarDivider.onResize = { [weak self] delta in
+            guard let self else { return }
+            self.preferredSidebarWidth = self.clampedSidebarWidth(self.sidebar.bounds.width + delta)
+            self.layoutInterface()
+        }
+        sidebarDivider.onFinishResize = { [weak self] in
+            guard let self else { return }
+            Settings.defaults.set(Double(self.preferredSidebarWidth), forKey: "sidebarWidth")
+        }
+        sidebarContainer.addSubview(sidebar)
         content.wantsLayer = true
-        content.layer?.cornerRadius = 10
+        content.layer?.cornerRadius = 14
         content.layer?.cornerCurve = .continuous
         content.layer?.masksToBounds = true
         content.addSubview(terminalHost); content.addSubview(statusLabel)
-        directoryLabel.textColor = .secondaryLabelColor
         statusLabel.textColor = .tertiaryLabelColor
-        sidebar.addSubview(folderButton); sidebar.addSubview(settingsButton)
-        folderButton.title = "New workspace"; folderButton.imagePosition = .imageLeading
-        folderButton.font = .systemFont(ofSize: 11, weight: .medium)
-        for button in [sidebarToggle, newButton, folderButton, settingsButton, searchButton, splitButton] { button.target = self }
+        statusLabel.lineBreakMode = .byTruncatingTail
+        buildLeadingControls()
         let toolbar = NSToolbar(identifier: "MicaToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -157,7 +822,8 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         table.addTableColumn(column); table.headerView = nil
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.backgroundColor = .clear; table.selectionHighlightStyle = .regular
-        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.intercellSpacing = NSSize(width: 0, height: 4)
+        table.draggingDestinationFeedbackStyle = .gap
         table.style = .plain; table.focusRingType = .none
         table.dataSource = self; table.delegate = self
         table.registerForDraggedTypes([sessionDragType])
@@ -167,66 +833,218 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         let menu = NSMenu(); menu.delegate = self; table.menu = menu
         scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 54, right: 0)
+        scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 52, right: 0)
+        scroll.wantsLayer = true
+        scrollMaskLayer.isGeometryFlipped = scroll.layer?.isGeometryFlipped ?? scroll.isFlipped
+        scrollMaskLayer.colors = [
+            NSColor.black.cgColor,
+            NSColor.black.cgColor,
+            NSColor.black.withAlphaComponent(0.75).cgColor,
+            NSColor.black.withAlphaComponent(0.25).cgColor,
+            NSColor.clear.cgColor
+        ]
+        scrollMaskLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
+        scrollMaskLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
+        scroll.layer?.mask = scrollMaskLayer
+        scroll.contentView.postsBoundsChangedNotifications = true
         sidebar.addSubview(scroll)
+
+        footerBlur.material = .hudWindow
+        footerBlur.blendingMode = .withinWindow
+        footerBlur.state = .active
+        footerBlur.maskImage = makeFooterFadeMask(height: footerBlurHeight)
+        sidebar.addSubview(footerBlur)
+
+        sidebar.addSubview(settingsButton)
+        settingsButton.target = self
+
         canvas.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(layoutInterface), name: NSView.frameDidChangeNotification, object: canvas)
+        NotificationCenter.default.addObserver(self, selector: #selector(syncSidebarHover), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(syncSidebarHover), name: NSWindow.didResignKeyNotification, object: window)
+        }
         canvas.onAppearanceChange = { [weak self] in self?.applyTheme() }
         layoutInterface()
     }
 
+    private func buildLeadingControls() {
+        leadingGlassBar.translatesAutoresizingMaskIntoConstraints = false
+        let buttonHost = FlippedView(frame: leadingGlassBar.bounds)
+        buttonHost.autoresizingMask = [.width, .height]
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: leadingGlassBar.bounds)
+            glass.style = .regular
+            glass.cornerRadius = 18
+            glass.tintColor = nil
+            glass.autoresizingMask = [.width, .height]
+            glass.contentView = buttonHost
+            leadingGlassBar.addSubview(glass)
+            leadingGlassEffect = glass
+        } else {
+            let vfx = NSVisualEffectView(frame: leadingGlassBar.bounds)
+            vfx.material = .hudWindow
+            vfx.blendingMode = .withinWindow
+            vfx.state = .active
+            vfx.wantsLayer = true
+            vfx.layer?.cornerRadius = 18
+            vfx.layer?.masksToBounds = true
+            vfx.autoresizingMask = [.width, .height]
+            leadingGlassBar.addSubview(vfx)
+            leadingGlassBar.addSubview(buttonHost)
+            leadingGlassEffect = vfx
+        }
+        let specs: [(symbol: String, help: String, action: Selector)] = [
+            ("sidebar.left", "Toggle sidebar (⌘B)", #selector(toggleSidebar)),
+            ("folder.badge.plus", "Open workspace (⌘O)", #selector(openWorkspace)),
+            ("plus", "New session (⌘T)", #selector(newSession))
+        ]
+        for (index, spec) in specs.enumerated() {
+            let button = ToolbarIconButton(symbol: spec.symbol, help: spec.help, target: self, action: spec.action)
+            button.frame = NSRect(x: 4 + CGFloat(index) * 40, y: 4, width: 36, height: 28)
+            button.updateHighlight()
+            buttonHost.addSubview(button)
+            leadingButtons.append(button)
+        }
+        NSLayoutConstraint.activate([
+            leadingGlassBar.widthAnchor.constraint(equalToConstant: 124),
+            leadingGlassBar.heightAnchor.constraint(equalToConstant: 36)
+        ])
+    }
+
+    private let sidebarInset: CGFloat = 10
+    private let sidebarGap: CGFloat = 8
+
+    private func clampedSidebarWidth(_ width: CGFloat) -> CGFloat {
+        let maximum = min(440, canvas.bounds.width - 2 * sidebarInset - sidebarGap - 300)
+        return max(160, min(width, maximum))
+    }
+
     @objc func layoutInterface() {
         let bounds = canvas.bounds
-        let sidebarWidth: CGFloat = sidebarVisible ? 244 : 0
-        let bodyTop = max(44, window.map { canvas.convert($0.contentLayoutRect, from: nil).minY } ?? 52)
+        let sidebarWidth = clampedSidebarWidth(preferredSidebarWidth)
+        let bodyTop = max(46, window.map { canvas.convert($0.contentLayoutRect, from: nil).minY } ?? 52)
         backdrop.frame = bounds
-        sidebar.isHidden = !sidebarVisible
-        sidebar.frame = NSRect(x: 0, y: bodyTop, width: 244, height: max(0, bounds.height - bodyTop))
-        content.frame = NSRect(x: sidebarWidth + 6, y: bodyTop + 6, width: bounds.width - sidebarWidth - 14, height: max(40, bounds.height - bodyTop - 14))
+        sidebarContainer.isHidden = !sidebarVisible
+        sidebarDivider.isHidden = !sidebarVisible
+        sidebarContainer.frame = NSRect(x: sidebarInset, y: sidebarInset, width: sidebarWidth, height: max(0, bounds.height - sidebarInset * 2))
+        sidebar.frame = sidebarContainer.bounds
+        let contentX = sidebarVisible ? (sidebarContainer.frame.maxX + sidebarGap) : sidebarInset
+        content.frame = NSRect(
+            x: contentX,
+            y: bodyTop + 2,
+            width: max(120, bounds.width - contentX - sidebarInset),
+            height: max(40, bounds.height - (bodyTop + 2) - sidebarInset)
+        )
+        sidebarDivider.frame = NSRect(x: sidebarContainer.frame.maxX, y: content.frame.minY,
+                                      width: sidebarGap, height: content.frame.height)
         terminalHost.frame = NSRect(x: 0, y: 0, width: content.bounds.width, height: max(40, content.bounds.height - 28))
-        statusLabel.frame = NSRect(x: 22, y: content.bounds.height - 24, width: content.bounds.width - 44, height: 16)
-        // Sidebar uses AppKit's bottom-up coordinates.
-        scroll.frame = NSRect(x: 12, y: 52, width: 220, height: max(0, sidebar.bounds.height - 64))
+        statusLabel.frame = NSRect(x: 18, y: content.bounds.height - 22, width: max(40, content.bounds.width - 36), height: 16)
+
+        let scrollTop = max(44, bodyTop - sidebarInset + 6)
+        scroll.frame = NSRect(x: 4, y: scrollTop, width: max(80, sidebar.bounds.width - 4), height: max(0, sidebar.bounds.height - scrollTop - 6))
         table.tableColumns.first?.width = max(80, scroll.contentSize.width)
-        folderButton.frame = NSRect(x: 20, y: 12, width: 124, height: 28)
-        settingsButton.frame = NSRect(x: 200, y: 12, width: 28, height: 28)
+
+        let fadeHeight: CGFloat = 14
+        let scrollHeight = max(1, scroll.bounds.height)
+        let fadeStart = max(0, (scrollHeight - fadeHeight) / scrollHeight)
+        let mid1 = fadeStart + (1 - fadeStart) * 0.25
+        let mid2 = fadeStart + (1 - fadeStart) * 0.60
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scrollMaskLayer.frame = scroll.bounds
+        scrollMaskLayer.locations = [
+            0.0,
+            NSNumber(value: fadeStart),
+            NSNumber(value: mid1),
+            NSNumber(value: mid2),
+            1.0
+        ]
+        CATransaction.commit()
+
+        footerBlur.frame = NSRect(x: 0, y: max(0, sidebar.bounds.height - footerBlurHeight), width: sidebar.bounds.width, height: footerBlurHeight)
+
+        let footerY = sidebar.bounds.height - 46
+        settingsButton.frame = NSRect(x: 12, y: footerY, width: 36, height: 36)
         if let displayed = terminalHost.subviews.first { displayed.frame = terminalHost.bounds }
+        updateHeaderConstraints()
+    }
+    private func updateHeaderConstraints() {
+        let width = canvas.bounds.width
+        guard width > 0 else { return }
+        let leadingEnd: CGFloat = 222
+        let leftBoundary: CGFloat = sidebarVisible ? (content.frame.minX + 8) : leadingEnd
+        let rightBoundary: CGFloat = width - 116
+        let toolbarMid: CGFloat = (leadingEnd + rightBoundary) / 2
+        let maxHalf = max(60, min(toolbarMid - leftBoundary, rightBoundary - toolbarMid))
+        let allowedHeaderWidth = max(120, min(360, floor(maxHalf * 2)))
+        sessionMaxWidthConstraint?.constant = allowedHeaderWidth
+        sessionHeader.needsLayout = true
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [ToolbarID.sidebar, ToolbarID.newSession, ToolbarID.session, ToolbarID.find, ToolbarID.split, .flexibleSpace]
+        [ToolbarID.leadingControls, ToolbarID.session, ToolbarID.find, ToolbarID.split, .space, .flexibleSpace]
     }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [ToolbarID.sidebar, ToolbarID.newSession, .flexibleSpace, ToolbarID.session, .flexibleSpace, ToolbarID.find, ToolbarID.split]
+        [ToolbarID.leadingControls, .flexibleSpace, ToolbarID.session, .flexibleSpace, ToolbarID.find, .space, ToolbarID.split]
     }
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+    private func makeSymbolToolbarItem(_ identifier: NSToolbarItem.Identifier, symbol: String, label: String, help: String, action: Selector) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: identifier)
-        if identifier == ToolbarID.session {
-            let title = NSStackView(views: [titleLabel, directoryLabel])
-            title.orientation = .horizontal; title.alignment = .centerY; title.spacing = 12
-            title.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                title.widthAnchor.constraint(greaterThanOrEqualToConstant: 140),
-                title.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
-                title.heightAnchor.constraint(equalToConstant: 28)
-            ])
-            titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-            item.view = title; item.label = "Session"; item.visibilityPriority = .high
-        } else {
-            let button: NSButton
-            switch identifier {
-            case ToolbarID.sidebar: button = sidebarToggle
-            case ToolbarID.newSession: button = newButton
-            case ToolbarID.find: button = searchButton
-            case ToolbarID.split: button = splitButton
-            default: return nil
-            }
-            button.frame = NSRect(x: 0, y: 0, width: 28, height: 28)
-            item.view = button; item.label = button.toolTip ?? ""; item.toolTip = button.toolTip
-        }
-        item.isBordered = false
+        item.image = configuredSymbol(symbol, pointSize: 13.5, weight: .medium, description: help)
+        item.label = label
+        item.toolTip = help
+        item.target = self
+        item.action = action
+        item.isBordered = true
         return item
     }
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if identifier == ToolbarID.leadingControls {
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.view = leadingGlassBar
+            item.label = "Controls"
+            item.visibilityPriority = .high
+            item.isBordered = false
+            return item
+        }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        if identifier == ToolbarID.session {
+            titleLabel.alignment = .center
+            titleLabel.lineBreakMode = .byTruncatingMiddle
+            titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+            sessionHeader.translatesAutoresizingMaskIntoConstraints = false
+            sessionHeader.addSubview(titleLabel)
+            let maxHeaderWidth = sessionHeader.widthAnchor.constraint(lessThanOrEqualToConstant: 360)
+            sessionMaxWidthConstraint = maxHeaderWidth
+            NSLayoutConstraint.activate([
+                titleLabel.leadingAnchor.constraint(equalTo: sessionHeader.leadingAnchor, constant: 8),
+                titleLabel.trailingAnchor.constraint(equalTo: sessionHeader.trailingAnchor, constant: -8),
+                titleLabel.centerYAnchor.constraint(equalTo: sessionHeader.centerYAnchor),
+                sessionHeader.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
+                maxHeaderWidth,
+                sessionHeader.heightAnchor.constraint(equalToConstant: 30)
+            ])
+            updateHeaderConstraints()
+            item.view = sessionHeader
+            item.label = "Session"
+            item.visibilityPriority = .high
+            item.isBordered = false
+            return item
+        }
+
+        switch identifier {
+        case ToolbarID.find:
+            return makeSymbolToolbarItem(identifier, symbol: "magnifyingglass", label: "Find", help: "Find (⌘F)", action: #selector(find))
+        case ToolbarID.split:
+            return makeSymbolToolbarItem(identifier, symbol: "rectangle.split.2x1", label: "Split", help: "Split right (⌘D)", action: #selector(splitRight))
+        default:
+            return nil
+        }
+    }
     func windowDidResize(_ notification: Notification) { layoutInterface() }
-    func windowDidBecomeKey(_ notification: Notification) { focusTerminal() }
+    func windowDidBecomeKey(_ notification: Notification) { focusTerminal(); syncSidebarHover() }
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard selected != nil else { return }
         guard window?.occlusionState.contains(.visible) == true else {
@@ -241,6 +1059,28 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         timer?.tolerance = 0.7
     }
 
+    @objc private func syncSidebarHover() {
+        var hoveredRow = -1
+        if let window, window.isKeyWindow, sidebarVisible, draggingRow == nil {
+            let windowPoint = window.mouseLocationOutsideOfEventStream
+            let clipPoint = scroll.contentView.convert(windowPoint, from: nil)
+            if scroll.contentView.bounds.contains(clipPoint),
+               window.contentView?.hitTest(windowPoint)?.isDescendant(of: table) == true {
+                let row = table.row(at: table.convert(windowPoint, from: nil))
+                if row >= 0, rows.indices.contains(row), case .session = rows[row] {
+                    hoveredRow = row
+                }
+            }
+        }
+        table.enumerateAvailableRowViews { rowView, row in
+            let isHovered = (row == hoveredRow)
+            (rowView as? SelectionRow)?.setHovered(isHovered)
+            if let cell = rowView.view(atColumn: 0) as? SessionRowView {
+                cell.setHovered(isHovered)
+            }
+        }
+    }
+
     private func wire(_ session: TerminalSession) {
         for pane in session.panes { wire(pane, session: session) }
     }
@@ -248,12 +1088,30 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         pane.focused = { [weak self, weak session, weak pane] in
             guard let self, let session, let pane else { return }
             session.activePane = pane
-            self.updateHeader(); self.updatePaneFocus()
+            self.updateSessionRow(for: session, includeTitle: true)
+            self.updateHeader()
         }
         pane.changed = { [weak self, weak session] in
             guard let self, let session else { return }
+            self.updateSessionRow(for: session, includeTitle: true)
             if self.selected === session { self.updateHeader() }
         }
+    }
+    private func updateSessionRow(for session: TerminalSession, includeTitle: Bool = false) {
+        guard let row = rows.firstIndex(where: { if case .session(_, let tab) = $0 { return tab === session }; return false }),
+              let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? SessionRowView else { return }
+        let isCurrent = session === selected
+        let symbol = sessionSymbol(for: session)
+        let tint = iconTint(symbol: symbol, selected: isCurrent)
+        if includeTitle {
+            cell.configure(name: session.name, directory: session.activePane.directory, selected: isCurrent, symbol: symbol, tint: tint)
+        } else {
+            cell.updateAppearance(selected: isCurrent, symbol: symbol, tint: tint)
+        }
+    }
+    private func iconTint(symbol: (name: String, isActive: Bool, isExited: Bool), selected: Bool) -> NSColor {
+        if symbol.isExited { return NSColor.systemOrange.withAlphaComponent(selected ? 0.95 : 0.8) }
+        return selected ? Palette.ink.withAlphaComponent(0.95) : Palette.ink.withAlphaComponent(Palette.dark ? 0.62 : 0.72)
     }
     private func reloadSidebar() {
         updatingSidebar = true
@@ -261,6 +1119,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         table.reloadData()
         updatingSidebar = false
         updateSidebarSelection()
+        syncSidebarHover()
     }
     private func updateSidebarSelection() {
         updatingSidebar = true
@@ -273,11 +1132,16 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         for row in visible.location..<NSMaxRange(visible) where rows.indices.contains(row) {
             guard case .session(_, let session) = rows[row],
                   let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? SessionRowView else { continue }
-            cell.nameLabel.font = .systemFont(ofSize: 13, weight: session === selected ? .medium : .regular)
+            let isCurrent = session === selected
+            let symbol = sessionSymbol(for: session)
+            cell.updateAppearance(selected: isCurrent, symbol: symbol, tint: iconTint(symbol: symbol, selected: isCurrent))
         }
     }
     private func showSelected() {
         guard let selected else { return }
+        let showsSeparatePanes = selected.panes.count > 1 && !selected.zoomed
+        styleTerminalSurface(separatePanes: showsSeparatePanes)
+        for pane in selected.panes { pane.setIndependentSurface(showsSeparatePanes) }
         let visiblePanes = selected.zoomed ? [selected.activePane] : selected.panes
         for pane in displayedSession?.panes ?? [] where !visiblePanes.contains(where: { $0 === pane }) {
             pane.setRenderingVisible(false)
@@ -298,82 +1162,116 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
             pane.start()
         }
         displayedSession = selected
-        updateHeader(); updatePaneFocus()
+        updateSessionRow(for: selected, includeTitle: true)
+        updateHeader()
         DispatchQueue.main.async { [weak self] in self?.focusTerminal() }
     }
     func focusTerminal() { window?.makeFirstResponder(selected?.activePane.terminal) }
     private func updateHeader() {
         guard let selected else { return }
-        titleLabel.stringValue = selected.name
-        titleLabel.toolTip = activePane.title.isEmpty ? selected.name : activePane.title
-        directoryLabel.stringValue = abbreviatedPath(activePane.directory)
-        directoryLabel.toolTip = activePane.directory
-        window?.title = "\(activePane.title.isEmpty ? selected.name : activePane.title) — Mica"
-        window?.representedURL = URL(fileURLWithPath: activePane.directory)
+        let symbol = sessionSymbol(for: selected)
+        lastHeaderSymbol = "\(symbol.name)|\(symbol.isActive)|\(symbol.isExited)"
+        let name = selected.name
+        if lastHeaderTitle != name {
+            lastHeaderTitle = name
+            titleLabel.stringValue = name
+            window?.title = name
+            updateHeaderConstraints()
+        }
+        let directory = activePane.directory
+        if lastHeaderDirectory != directory {
+            lastHeaderDirectory = directory
+            titleLabel.toolTip = abbreviatedPath(directory)
+            window?.representedURL = URL(fileURLWithPath: directory)
+        }
         let dimensions = activePane.terminal.terminalDimensions
         let shell = URL(fileURLWithPath: Settings.shell).lastPathComponent
         let position = selected.panes.firstIndex(where: { $0 === activePane }).map { $0 + 1 } ?? 1
         let split = selected.panes.count > 1 ? "   ·   Pane \(position) of \(selected.panes.count)\(selected.zoomed ? " · Focused" : "")" : ""
-        statusLabel.stringValue = "\(activePane.exited ? "Shell ended" : shell)   ·   \(dimensions.cols) × \(dimensions.rows)\(split)"
-    }
-    private func updatePaneFocus() {
-        guard let selected else { return }
-        for pane in selected.panes {
-            pane.layer?.borderWidth = 0
+        let status = "\(activePane.exited ? "Shell ended" : shell)   ·   \(dimensions.cols) × \(dimensions.rows)\(split)"
+        if lastHeaderStatus != status {
+            lastHeaderStatus = status
+            statusLabel.stringValue = status
         }
+    }
+    private func styleTerminalSurface(separatePanes: Bool) {
+        content.layer?.backgroundColor = separatePanes ? nil : Palette.terminalSurface.cgColor
+        content.layer?.borderColor = separatePanes ? nil : Palette.terminalOutline.cgColor
+        content.layer?.borderWidth = separatePanes ? 0 : 0.5
     }
     private func refresh() {
         guard window?.occlusionState.contains(.visible) == true else { return }
         let previousDirectory = activePane.directory
         activePane.refreshDirectory()
-        if previousDirectory != activePane.directory { reloadSidebar(); updateHeader(); onChange?() }
+        let visible = table.rows(in: table.visibleRect)
+        if visible.location != NSNotFound {
+            for row in visible.location..<NSMaxRange(visible) where rows.indices.contains(row) {
+                guard case .session(_, let session) = rows[row], session.activePane.started else { continue }
+                updateSessionRow(for: session, includeTitle: session === selected && previousDirectory != activePane.directory)
+            }
+        }
+        let symbol = sessionSymbol(for: selected)
+        let symbolKey = "\(symbol.name)|\(symbol.isActive)|\(symbol.isExited)"
+        if previousDirectory != activePane.directory {
+            updateHeader(); onChange?()
+        } else if symbolKey != lastHeaderSymbol {
+            updateHeader()
+        }
     }
     func applySettings() {
         NSApp.appearance = Settings.appearance
         applyTheme()
     }
     private func applyTheme() {
-        content.layer?.backgroundColor = Palette.surface.withAlphaComponent(Palette.dark ? 0.72 : 0.76).cgColor
-        sidebar.appearance = NSAppearance(named: Palette.dark ? .darkAqua : .aqua)
-        titleLabel.textColor = Palette.ink
-        directoryLabel.textColor = Palette.ink.withAlphaComponent(0.65)
-        statusLabel.textColor = Palette.ink.withAlphaComponent(0.55)
-        for button in [folderButton, settingsButton, sidebarToggle, newButton, searchButton, splitButton] {
-            button.contentTintColor = Palette.ink.withAlphaComponent(0.7)
+        let appearance = NSAppearance(named: Palette.dark ? .darkAqua : .aqua)
+        window?.appearance = Settings.appearance
+        backdrop.appearance = appearance
+        backdrop.material = .underWindowBackground
+        if let selected {
+            styleTerminalSurface(separatePanes: selected.panes.count > 1 && !selected.zoomed)
         }
-        folderButton.attributedTitle = NSAttributedString(string: "New workspace", attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: Palette.ink.withAlphaComponent(0.75)
-        ])
+        sidebar.appearance = appearance
+        sidebarContainer.appearance = appearance
+        footerBlur.appearance = appearance
+        leadingGlassBar.appearance = appearance
+        leadingGlassEffect?.appearance = appearance
+        leadingButtons.forEach { $0.updateHighlight() }
+        titleLabel.textColor = Palette.ink
+        statusLabel.textColor = Palette.ink.withAlphaComponent(Palette.dark ? 0.55 : 0.76)
+        settingsButton.contentTintColor = Palette.ink.withAlphaComponent(0.85)
         sessions.flatMap(\.panes).forEach { $0.applySettings() }
-        reloadSidebar(); updateHeader(); updatePaneFocus()
+        reloadSidebar(); updateHeader()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        38
+        guard rows.indices.contains(row) else { return 36 }
+        if case .group = rows[row] { return row == 0 ? 24 : 38 }
+        return 36
     }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
         if case .session = rows[row] { return true }; return false
     }
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SelectionRow() }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        guard rows.indices.contains(row) else { return GroupRow() }
+        if case .group = rows[row] { return GroupRow() }
+        return SelectionRow()
+    }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
         case .group(let workspace):
-            let cell = NSTableCellView()
-            let text = label("\(workspace.name)  \(workspace.sessions.count)", size: 11, weight: .medium)
-            text.textColor = Palette.ink.withAlphaComponent(0.7)
-            text.frame = NSRect(x: 12, y: 8, width: tableView.bounds.width - 24, height: 20)
-            text.autoresizingMask = [.width]; cell.addSubview(text)
+            let cell = tableView.makeView(withIdentifier: .init("workspace"), owner: self) as? WorkspaceRowView ?? WorkspaceRowView()
+            cell.configure(name: workspace.name, count: workspace.sessions.count, topInset: row == 0 ? 0 : 12)
             return cell
         case .session(_, let session):
             let cell = tableView.makeView(withIdentifier: .init("session"), owner: self) as? SessionRowView ?? SessionRowView()
-            cell.nameLabel.stringValue = session.name
-            cell.nameLabel.textColor = Palette.ink
-            cell.icon.contentTintColor = Palette.ink.withAlphaComponent(0.65)
-            cell.nameLabel.font = .systemFont(ofSize: 13, weight: session === selected ? .medium : .regular)
-            cell.nameLabel.toolTip = session.activePane.directory
-            cell.setAccessibilityLabel("\(session.name), \(abbreviatedPath(session.activePane.directory))")
+            let isCurrent = session === selected
+            let symbol = sessionSymbol(for: session)
+            cell.configure(name: session.name, directory: session.activePane.directory, selected: isCurrent, symbol: symbol, tint: iconTint(symbol: symbol, selected: isCurrent)) { [weak self, weak session] in
+                guard let self, let session, self.confirmClose(panes: session.panes) else { return }
+                self.removeSession(session)
+                self.onChange?()
+            }
             return cell
         }
     }
@@ -389,6 +1287,103 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         let item = NSPasteboardItem()
         item.setString(session.id.uuidString, forType: sessionDragType)
         return item
+    }
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                   willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
+        session.animatesToStartingPositionsOnCancelOrFail = true
+        session.draggingFormation = .none
+        guard let row = rowIndexes.first, rows.indices.contains(row),
+              case .session(_, let tab) = rows[row] else { return }
+        draggingRow = row
+        if let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.14
+                rowView.animator().alphaValue = 0.28
+            }
+        }
+        let rowRect = tableView.rect(ofRow: row)
+        let rightInset: CGFloat = tableView.enclosingScrollView?.scrollerStyle == .legacy ? 1 : 10
+        let pillFrame = NSRect(
+            x: rowRect.minX + 1,
+            y: rowRect.minY + 3,
+            width: max(120, rowRect.width - 1 - rightInset),
+            height: max(28, rowRect.height - 6)
+        )
+        let pillSize = pillFrame.size
+        let symbol = sessionSymbol(for: tab)
+        let tint = iconTint(symbol: symbol, selected: tab === selected)
+        let baseIcon = sessionIcon(symbol.name)
+        let usesLogo = symbol.name.hasPrefix("logo:")
+        let dragIcon = usesLogo
+            ? baseIcon
+            : baseIcon.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [tint])) ?? baseIcon
+        let title = tab.name
+        let isDark = Palette.dark
+        let textColor = Palette.ink
+        session.enumerateDraggingItems(options: [], for: tableView, classes: [NSPasteboardItem.self], searchOptions: [:]) { draggingItem, _, _ in
+            draggingItem.draggingFrame = pillFrame
+            draggingItem.imageComponentsProvider = {
+                let image = NSImage(size: pillSize, flipped: true) { rect in
+                    let pillRect = rect.insetBy(dx: 0.5, dy: 0.5)
+                    let radius = floor(pillRect.height / 2)
+                    let path = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
+                    (isDark ? NSColor(white: 0.20, alpha: 0.90) : NSColor(white: 0.99, alpha: 0.94)).setFill()
+                    path.fill()
+                    (isDark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.10)).setStroke()
+                    path.lineWidth = 1
+                    path.stroke()
+
+                    let iconSize: CGFloat = 15
+                    let iconRect = NSRect(x: 8, y: round((rect.height - iconSize) / 2), width: iconSize, height: iconSize)
+                    if usesLogo && dragIcon.isTemplate {
+                        // Tint inside an isolated image so the fill only affects the logo.
+                        let tintedLogo = NSImage(size: iconRect.size, flipped: true) { rect in
+                            dragIcon.draw(in: rect)
+                            if let context = NSGraphicsContext.current?.cgContext {
+                                context.setBlendMode(.sourceIn)
+                                context.setFillColor(tint.cgColor)
+                                context.fill(rect)
+                            }
+                            return true
+                        }
+                        tintedLogo.draw(in: iconRect)
+                    } else {
+                        dragIcon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                    }
+
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.systemFont(ofSize: 12.5, weight: .regular),
+                        .foregroundColor: textColor
+                    ]
+                    let attrStr = NSAttributedString(string: title, attributes: attrs)
+                    let strSize = attrStr.size()
+                    let textRect = NSRect(
+                        x: 29,
+                        y: round((rect.height - strSize.height) / 2),
+                        width: max(20, rect.width - 40),
+                        height: ceil(strSize.height)
+                    )
+                    attrStr.draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                    return true
+                }
+                let component = NSDraggingImageComponent(key: .icon)
+                component.contents = image
+                component.frame = NSRect(origin: .zero, size: pillSize)
+                return [component]
+            }
+        }
+    }
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                   endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if let row = draggingRow, row < tableView.numberOfRows,
+           let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                rowView.animator().alphaValue = 1.0
+            }
+        }
+        draggingRow = nil
+        syncSidebarHover()
     }
     private func draggedSession(_ info: NSDraggingInfo) -> (Workspace, TerminalSession)? {
         guard (info.draggingSource as? NSTableView) === table,
@@ -425,9 +1420,44 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     }
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation operation: NSTableView.DropOperation) -> Bool {
-        guard let (source, session) = draggedSession(info), let (target, index) = dropTarget(row: row, operation: operation),
+        guard let (source, session) = draggedSession(info),
+              let (target, index) = dropTarget(row: row, operation: operation),
+              let oldRow = rows.firstIndex(where: { if case .session(_, let tab) = $0 { return tab === session }; return false }),
               source.moveSession(session, to: target, at: index) else { return false }
-        reloadSidebar(); onChange?()
+
+        let newRows: [SidebarRow] = workspaces.flatMap { workspace in
+            [SidebarRow.group(workspace)] + workspace.sessions.map { .session(workspace, $0) }
+        }
+        guard let newRow = newRows.firstIndex(where: { if case .session(_, let tab) = $0 { return tab === session }; return false }) else {
+            reloadSidebar(); onChange?()
+            return true
+        }
+
+        rows = newRows
+        updatingSidebar = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            if oldRow != newRow {
+                tableView.beginUpdates()
+                tableView.moveRow(at: oldRow, to: newRow)
+                tableView.endUpdates()
+            }
+            if let rowView = tableView.rowView(atRow: newRow, makeIfNecessary: false) {
+                rowView.animator().alphaValue = 1.0
+            }
+        }
+        for (rowIndex, item) in rows.enumerated() {
+            if case .group(let workspace) = item,
+               let cell = tableView.view(atColumn: 0, row: rowIndex, makeIfNecessary: false) as? WorkspaceRowView {
+                cell.configure(name: workspace.name, count: workspace.sessions.count, topInset: rowIndex == 0 ? 0 : 12)
+            }
+        }
+        draggingRow = nil
+        updatingSidebar = false
+        updateSidebarSelection()
+        syncSidebarHover()
+        onChange?()
         DispatchQueue.main.async { [weak self] in self?.focusTerminal() }
         return true
     }
@@ -481,7 +1511,10 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
             guard let split = view as? NSSplitView else { return }
             for child in split.arrangedSubviews {
                 if child.identifier?.rawValue == "zoom-placeholder", let index = split.arrangedSubviews.firstIndex(of: child) {
-                    activePane.removeFromSuperview(); child.removeFromSuperview(); split.insertArrangedSubview(activePane, at: index)
+                    activePane.removeFromSuperview()
+                    activePane.frame = child.frame
+                    child.removeFromSuperview()
+                    split.insertArrangedSubview(activePane, at: index)
                 } else { restore(child) }
             }
         }

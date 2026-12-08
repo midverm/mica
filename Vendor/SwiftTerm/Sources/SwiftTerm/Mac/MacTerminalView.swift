@@ -1497,10 +1497,16 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
     }
 
     open override func hitTest(_ point: NSPoint) -> NSView? {
-        if scrollerStyle == .overlay, !scroller.isHidden, scroller.frame.contains(point) {
+        let localPoint = convert(point, from: superview)
+        if scrollerStyle == .overlay, !scroller.isHidden, bounds.contains(localPoint), scroller.frame.contains(localPoint) {
             return scroller
         }
-        return super.hitTest(point)
+        let hit = super.hitTest(point)
+#if canImport(MetalKit)
+        // The Metal surface only draws. Terminal input belongs to this view.
+        if hit is MetalRenderTarget { return self }
+#endif
+        return hit
     }
 
     /// This method sents the `nativeForegroundColor` and `nativeBackgroundColor`

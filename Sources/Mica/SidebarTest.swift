@@ -45,7 +45,71 @@ enum SidebarTest {
             drag.source = nil
             checks["reject_external_tab_drag"] = window.tableView(table, validateDrop: drag, proposedRow: 1, proposedDropOperation: .above).isEmpty && !window.tableView(table, acceptDrop: drag, row: 1, dropOperation: .above)
         }
+
+        let longDir = "/private/tmp"
+        let longWindow = TerminalWindow(saved: [
+            .init(name: "Extremely Long Workspace Name That Should Truncate Cleanly", directory: longDir, sessions: [
+                .init(name: "2026-11-07-i-find-you-the-agent-46f4b4db-extremely-long-session-name", directory: longDir)
+            ]),
+            .init(name: "Second Workspace", directory: FileManager.default.homeDirectoryForCurrentUser.path, sessions: [
+                .init(name: "Home", directory: FileManager.default.homeDirectoryForCurrentUser.path)
+            ])
+        ])
+        if let nsWindow = longWindow.window, let contentView = nsWindow.contentView {
+            nsWindow.setContentSize(NSSize(width: 700, height: 430))
+            longWindow.layoutInterface()
+            contentView.layoutSubtreeIfNeeded()
+            if let longTable = findTable(contentView),
+               let groupCell = longTable.view(atColumn: 0, row: 0, makeIfNecessary: true),
+               let sessionCell = longTable.view(atColumn: 0, row: 1, makeIfNecessary: true) as? NSTableCellView {
+                groupCell.layoutSubtreeIfNeeded()
+                sessionCell.layoutSubtreeIfNeeded()
+                let groupSubviews = groupCell.subviews.filter { !$0.isHidden }
+                let sessionSubviews = sessionCell.subviews.filter { !$0.isHidden }
+                let noGroupOverlap = groupSubviews.allSatisfy { a in
+                    groupSubviews.allSatisfy { b in a === b || !a.frame.intersects(b.frame) }
+                }
+                let noSessionOverlap = sessionSubviews.allSatisfy { a in
+                    sessionSubviews.allSatisfy { b in a === b || !a.frame.intersects(b.frame) }
+                }
+                checks["long_sidebar_rows_no_overlap"] = noGroupOverlap && noSessionOverlap
+                checks["tab_icon_not_generic_terminal"] = sessionCell.imageView?.image?.name() != "apple.terminal"
+                checks["workspace_row_has_no_buttons"] = !groupCell.subviews.contains { $0 is NSButton }
+                checks["workspace_row_not_selectable"] = !longWindow.tableView(longTable, shouldSelectRow: 0)
+                let fontWeight = (sessionCell.textField?.font?.fontDescriptor.symbolicTraits.contains(.bold) ?? true)
+                checks["selected_tab_not_bold"] = !fontWeight
+            }
+            if let toolbarSession = nsWindow.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "session" })?.view {
+                toolbarSession.layoutSubtreeIfNeeded()
+                let titleW = (toolbarSession.subviews.first as? NSTextField)?.frame.width ?? 0
+                checks["toolbar_header_handles_long_text"] = toolbarSession.frame.width <= 240 && titleW >= 40
+            }
+            let sidebarButtons = findButtons(in: contentView).filter { $0.frame.height >= 30 }
+            if let settingsBtn = sidebarButtons.first {
+                checks["sidebar_footer_buttons_spaced"] = settingsBtn.frame.minX == 12
+                checks["sidebar_buttons_icon_only"] = sidebarButtons.allSatisfy { $0.title.isEmpty }
+            }
+            let contentMinXBefore = contentView.subviews.first(where: { $0.layer?.cornerRadius == 14 })?.frame.minX ?? 0
+            longWindow.toggleSidebar()
+            contentView.layoutSubtreeIfNeeded()
+            let contentMinXAfter = contentView.subviews.first(where: { $0.layer?.cornerRadius == 14 })?.frame.minX ?? 0
+            checks["sidebar_toggle_expands_content"] = contentMinXBefore > 200 && contentMinXAfter < 20
+            let wasZoomed = nsWindow.isZoomed
+            let topPoint = NSPoint(x: nsWindow.frame.width / 2, y: nsWindow.contentLayoutRect.maxY + 12)
+            if let dblClick = NSEvent.mouseEvent(with: .leftMouseUp, location: topPoint, modifierFlags: [], timestamp: 0, windowNumber: nsWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 0) {
+                nsWindow.sendEvent(dblClick)
+            }
+            checks["top_area_double_click_toggles_zoom"] = nsWindow.isZoomed != wasZoomed
+        }
+        longWindow.window?.close()
         return checks
+    }
+    private static func findButtons(in view: NSView?) -> [NSButton] {
+        guard let view else { return [] }
+        var result: [NSButton] = []
+        if let button = view as? NSButton, button.frame.width >= 30, button.frame.height >= 30 { result.append(button) }
+        for child in view.subviews { result.append(contentsOf: findButtons(in: child)) }
+        return result
     }
     private static func findTable(_ view: NSView?) -> NSTableView? {
         if let table = view as? NSTableView { return table }

@@ -63,7 +63,6 @@ final class SnapshotTextBuilder {
     init(trueColorCacheCapacity: Int = 4_096) {
         precondition(trueColorCacheCapacity > 0)
         self.trueColorCacheCapacity = trueColorCacheCapacity
-        trueColorCache.reserveCapacity(min(trueColorCacheCapacity, 1_024))
     }
 
     var trueColorCacheCount: Int { trueColorCache.count }

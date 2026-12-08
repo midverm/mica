@@ -1,0 +1,5 @@
+The PNG brand marks were rendered from the SVGs are from @lobehub/icons-static-svg 1.107.0.
+https://github.com/lobehub/lobe-icons
+
+The Aider mark is from the Aider website assets.
+https://github.com/Aider-AI/aider/blob/main/aider/website/assets/icons/android-chrome-192x192.png

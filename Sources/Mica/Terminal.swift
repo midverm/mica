@@ -5,6 +5,10 @@ import Darwin
 @MainActor
 final class ShellView: LocalProcessTerminalView {
     var onFocus: (() -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        if let window, window.firstResponder !== self { window.makeFirstResponder(self) }
+        super.mouseDown(with: event)
+    }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ? .copy : []
     }
@@ -17,12 +21,16 @@ final class ShellView: LocalProcessTerminalView {
 
 func shellQuote(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
+private let localHostName = Host.current().localizedName
+
 @MainActor
 final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     let id = UUID()
     private var terminalStorage: ShellView?
     private var appliedScrollback: Int?
+    private var lastAppliedDark: Bool?
     private var renderingVisible = false
+    private var hasIndependentSurface = false
     var isTerminalLoaded: Bool { terminalStorage != nil }
     // Restored tabs need only their folder and name until the user opens them.
     var terminal: ShellView {
@@ -44,6 +52,8 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         return view
     }
     var directory: String
+    var cachedDirectoryForSymbol = ""
+    var cachedDirectorySymbol = "folder"
     var title = ""
     var exited = false
     var started = false
@@ -59,8 +69,15 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         self.directory = validDirectory(directory)
         super.init(frame: .zero)
         wantsLayer = true
+        layer?.cornerCurve = .continuous
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseDown(with event: NSEvent) {
+        if let terminal = terminalStorage, window?.firstResponder !== terminal {
+            window?.makeFirstResponder(terminal)
+        }
+    }
 
     override func layout() {
         super.layout()
@@ -71,33 +88,58 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         layoutTerminal()
     }
     private func layoutTerminal() {
-        let footer: CGFloat = exited ? 38 : 0
+        let footer: CGFloat = exited ? 42 : 0
         terminalStorage?.frame = NSRect(x: 18, y: 14, width: max(40, bounds.width - 30), height: max(30, bounds.height - 24 - footer))
-        exitLabel?.frame = NSRect(x: 20, y: bounds.height - 31, width: max(80, bounds.width - 170), height: 20)
-        restartButton?.frame = NSRect(x: bounds.width - 136, y: bounds.height - 35, width: 120, height: 28)
+        let buttonWidth = min(132, max(0, bounds.width - 24))
+        let buttonX = bounds.width - buttonWidth - 12
+        exitLabel?.frame = NSRect(x: 18, y: bounds.height - 33, width: max(0, buttonX - 26), height: 20)
+        restartButton?.frame = NSRect(x: max(0, buttonX), y: bounds.height - 38, width: buttonWidth, height: 30)
+    }
+    func setIndependentSurface(_ enabled: Bool) {
+        guard hasIndependentSurface != enabled else { return }
+        hasIndependentSurface = enabled
+        layer?.cornerRadius = enabled ? 14 : 0
+        layer?.masksToBounds = enabled
+        layer?.borderWidth = enabled ? 0.5 : 0
+        updateSurfaceColors()
+    }
+    private func updateSurfaceColors() {
+        layer?.backgroundColor = hasIndependentSurface ? Palette.terminalSurface.cgColor : nil
+        layer?.borderColor = hasIndependentSurface ? Palette.terminalOutline.cgColor : nil
     }
     func applySettings() {
         guard let terminal = terminalStorage else { return }
-        layer?.backgroundColor = NSColor.clear.cgColor
-        let font = Settings.font
-        if terminal.font != font { terminal.font = font }
-        terminal.optionAsMetaKey = Settings.defaults.bool(forKey: "optionMeta")
+        let optionMeta = Settings.defaults.bool(forKey: "optionMeta")
+        if terminal.optionAsMetaKey != optionMeta {
+            terminal.optionAsMetaKey = optionMeta
+        }
         terminal.optionAsMetaKeyForFunctionalKeys = true
         // Completion warnings may emit BEL; keep them from flashing the screen.
         terminal.bellStyle = .none
-        terminal.nativeForegroundColor = Palette.ink
-        terminal.nativeBackgroundColor = Palette.surface.withAlphaComponent(0)
-        terminal.caretColor = Palette.accent
-        terminal.selectedTextBackgroundColor = Palette.accent.withAlphaComponent(0.22)
-        terminal.selectedTextForegroundColor = Palette.ink
-        terminal.installColors(Palette.ansi)
+        let font = Settings.font
+        if terminal.font != font { terminal.font = font }
+        let isDark = Palette.dark
+        if lastAppliedDark != isDark {
+            lastAppliedDark = isDark
+            updateSurfaceColors()
+            terminal.nativeForegroundColor = Palette.ink
+            terminal.nativeBackgroundColor = Palette.surface.withAlphaComponent(0)
+            terminal.caretColor = Palette.accent
+            terminal.selectedTextBackgroundColor = Palette.accent.withAlphaComponent(0.22)
+            terminal.selectedTextForegroundColor = Palette.ink
+            terminal.minimumContrastRatio = isDark ? 1.0 : 4.5
+            terminal.fontSmoothing = isDark
+            terminal.installColors(Palette.ansi)
+        }
         let scrollback = max(100, min(100_000, Settings.defaults.integer(forKey: "scrollback")))
         if scrollback != appliedScrollback {
             terminal.changeScrollback(scrollback)
             appliedScrollback = scrollback
         }
         // Prefer the per-row glyph cache; only damaged rows are rebuilt.
-        terminal.metalBufferingMode = .perRowPersistent
+        if terminal.metalBufferingMode != .perRowPersistent {
+            terminal.metalBufferingMode = .perRowPersistent
+        }
         updateRenderer()
     }
     func setRenderingVisible(_ visible: Bool) {
@@ -145,6 +187,10 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         let group = tcgetpgrp(process.childfd)
         return (group > 0 && group != process.shellPid) || !childProcesses(process.shellPid).isEmpty
     }
+    var activeProcessName: String? {
+        guard started, !exited, let process = terminalStorage?.process, process.running else { return nil }
+        return foregroundProcessName(for: process.shellPid, childFD: process.childfd)
+    }
     func refreshDirectory() {
         guard started, !exited, let path = processDirectory(terminal.process.shellPid), path != directory else { return }
         directory = path; changed?()
@@ -162,11 +208,19 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         _ = terminal.updateUiClosed()
     }
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) { changed?() }
-    func setTerminalTitle(source: LocalProcessTerminalView, title: String) { self.title = String(title.prefix(240)); changed?() }
+    func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
+        let next = String(title.prefix(240))
+        guard self.title != next else { return }
+        self.title = next
+        changed?()
+    }
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
         guard let directory, let url = URL(string: directory), url.isFileURL,
-              url.host == nil || url.host == "" || url.host == "localhost" || url.host == Host.current().localizedName else { return }
-        self.directory = validDirectory(url.path); changed?()
+              url.host == nil || url.host == "" || url.host == "localhost" || url.host == localHostName else { return }
+        let next = validDirectory(url.path)
+        guard next != self.directory else { return }
+        self.directory = next
+        changed?()
     }
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard !stopped else { return }
@@ -182,11 +236,37 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
             let caption = label(size: 12)
             caption.textColor = .secondaryLabelColor
             addSubview(caption); exitLabel = caption
-            let button = NSButton(title: "Restart shell", target: self, action: #selector(restart))
-            button.bezelStyle = .rounded
+            let button = glassButton("arrow.clockwise", title: "Restart shell", help: "Restart shell", circle: false, target: self, action: #selector(restart))
             addSubview(button); restartButton = button
         }
         exitLabel?.stringValue = message; exitLabel?.isHidden = false; restartButton?.isHidden = false; needsLayout = true
+    }
+}
+
+@MainActor
+private final class PaneSplitView: NSSplitView, NSSplitViewDelegate {
+    override var dividerThickness: CGFloat { 8 }
+    override func drawDivider(in rect: NSRect) {}
+
+    init(frame: NSRect, vertical: Bool) {
+        super.init(frame: frame)
+        isVertical = vertical
+        dividerStyle = .thin
+        delegate = self
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var availableLength: CGFloat {
+        max(0, (isVertical ? bounds.width : bounds.height) - dividerThickness)
+    }
+    private var minimumPaneLength: CGFloat {
+        min(isVertical ? 144 : 92, floor(availableLength / 2))
+    }
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        max(proposedMinimumPosition, minimumPaneLength)
+    }
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        min(proposedMaximumPosition, availableLength - minimumPaneLength)
     }
 }
 
@@ -205,17 +285,17 @@ final class TerminalSession {
     var name: String {
         if let customName, !customName.isEmpty { return customName }
         let path = activePane.directory
-        return path == FileManager.default.homeDirectoryForCurrentUser.path ? "Terminal" : URL(fileURLWithPath: path).lastPathComponent
+        return path == userHomePath ? "Terminal" : URL(fileURLWithPath: path).lastPathComponent
     }
     func split(vertical: Bool) -> TerminalPane {
         let old = activePane
         let new = TerminalPane(directory: old.directory)
         let parent = old.superview as? NSSplitView
         let index = parent?.arrangedSubviews.firstIndex(of: old) ?? 0
+        let split = PaneSplitView(frame: old.frame, vertical: vertical)
         old.removeFromSuperview()
-        let split = NSSplitView(frame: old.frame)
-        split.isVertical = vertical; split.dividerStyle = .thin
-        let half = vertical ? split.bounds.width / 2 : split.bounds.height / 2
+        let length = vertical ? split.bounds.width : split.bounds.height
+        let half = floor(max(0, length - split.dividerThickness) / 2)
         old.frame = NSRect(x: 0, y: 0, width: vertical ? half : split.bounds.width, height: vertical ? split.bounds.height : half)
         new.frame = old.frame
         split.addArrangedSubview(old); split.addArrangedSubview(new)
@@ -231,7 +311,9 @@ final class TerminalSession {
               let survivor = split.arrangedSubviews.first(where: { $0 !== old }) else { return }
         let parent = split.superview as? NSSplitView
         let index = parent?.arrangedSubviews.firstIndex(of: split) ?? 0
+        let frame = split.frame
         survivor.removeFromSuperview(); old.removeFromSuperview(); split.removeFromSuperview()
+        survivor.frame = frame
         if let parent { parent.insertArrangedSubview(survivor, at: index) } else { root = survivor }
         panes.removeAll { $0 === old }; old.stop(); activePane = panes.last!
     }
