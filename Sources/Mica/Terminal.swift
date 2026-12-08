@@ -5,6 +5,11 @@ import Darwin
 @MainActor
 final class ShellView: LocalProcessTerminalView {
     var onFocus: (() -> Void)?
+    var onScreenChange: (() -> Void)?
+
+    override func rangeChanged(source: TerminalView, startY: Int, endY: Int) {
+        onScreenChange?()
+    }
     override func mouseDown(with event: NSEvent) {
         if let window, window.firstResponder !== self { window.makeFirstResponder(self) }
         super.mouseDown(with: event)
@@ -31,6 +36,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     private var lastAppliedDark: Bool?
     private var renderingVisible = false
     private var hasIndependentSurface = false
+    private(set) var fullscreenBackground: NSColor?
     var isTerminalLoaded: Bool { terminalStorage != nil }
     // Restored tabs need only their folder and name until the user opens them.
     var terminal: ShellView {
@@ -45,6 +51,8 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         view.caretViewTracksFocus = true
         view.suspendsRenderingWhenNotVisible = true
         view.onFocus = { [weak self] in self?.focused?() }
+        view.notifyUpdateChanges = true
+        view.onScreenChange = { [weak self] in self?.refreshFullscreenBackground() }
         view.registerForDraggedTypes([.fileURL])
         addSubview(view)
         applySettings()
@@ -55,6 +63,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     var cachedDirectoryForSymbol = ""
     var cachedDirectorySymbol = "folder"
     var title = ""
+    private(set) var workingAgentLogos: Set<String> = []
     var exited = false
     var started = false
     var stopped = false
@@ -62,6 +71,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
     var changed: (() -> Void)?
     var focused: (() -> Void)?
     var didExit: (() -> Void)?
+    var surfaceChanged: (() -> Void)?
     private var exitLabel: NSTextField?
     private var restartButton: NSButton?
 
@@ -104,8 +114,15 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         updateSurfaceColors()
     }
     private func updateSurfaceColors() {
-        layer?.backgroundColor = hasIndependentSurface ? Palette.terminalSurface.cgColor : nil
+        layer?.backgroundColor = hasIndependentSurface ? (fullscreenBackground ?? Palette.terminalSurface).cgColor : nil
         layer?.borderColor = hasIndependentSurface ? Palette.terminalOutline.cgColor : nil
+    }
+    private func refreshFullscreenBackground() {
+        let color = exited ? nil : terminalStorage?.fullscreenBackgroundColor(defaultBackground: Palette.surface)
+        guard fullscreenBackground != color else { return }
+        fullscreenBackground = color
+        updateSurfaceColors()
+        surfaceChanged?()
     }
     func applySettings() {
         guard let terminal = terminalStorage else { return }
@@ -156,6 +173,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         guard !started else { return }
         let terminal = self.terminal
         started = true; stopped = false; exited = false
+        workingAgentLogos.removeAll()
         applySettings()
         exitLabel?.isHidden = true; restartButton?.isHidden = true
         needsLayout = true
@@ -208,6 +226,16 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         _ = terminal.updateUiClosed()
     }
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) { changed?() }
+    func programStatusChanged(source: TerminalView, records: [TerminalProgramStatus]) {
+        guard started, !stopped, !exited else { return }
+        let working = Set(records.compactMap { record -> String? in
+            guard record.state == .working, let app = record.effectiveApp else { return nil }
+            return agentLogo(for: app.lowercased())
+        })
+        guard workingAgentLogos != working else { return }
+        workingAgentLogos = working
+        changed?()
+    }
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         let next = String(title.prefix(240))
         guard self.title != next else { return }
@@ -232,6 +260,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         exited = true; showExit("Could not start shell: \(error)"); changed?()
     }
     private func showExit(_ message: String) {
+        refreshFullscreenBackground()
         if exitLabel == nil {
             let caption = label(size: 12)
             caption.textColor = .secondaryLabelColor

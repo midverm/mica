@@ -1593,6 +1593,43 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
      */
     public var notifyUpdateChanges = false
 
+    /// The solid background a host can extend around a full-screen terminal app.
+    public func fullscreenBackgroundColor(defaultBackground: NSColor) -> NSColor? {
+        let color: Color? = withTerminal { terminal in
+            guard terminal.isCurrentBufferAlternate else { return nil }
+            // Sample across the visible grid so a header or sidebar alone cannot set the color.
+            let rows = min(9, terminal.rows)
+            let columns = min(9, terminal.cols)
+            guard rows > 0, columns > 0 else { return nil }
+            let majority = rows * columns / 2 + 1
+            var backgrounds: [Attribute.Color: Int] = [:]
+            for row in 0..<rows {
+                let y = (2 * row + 1) * terminal.rows / (2 * rows)
+                guard let line = terminal.getLine(row: y) else { continue }
+                for column in 0..<columns {
+                    let x = (2 * column + 1) * terminal.cols / (2 * columns)
+                    let attribute = line[x].attribute
+                    let background = attribute.style.contains(.inverse) ? attribute.fg : attribute.bg
+                    let count = backgrounds[background, default: 0] + 1
+                    backgrounds[background] = count
+                    guard count == majority else { continue }
+                    switch background {
+                    case .ansi256(let index):
+                        return terminal.paletteColor(index: Int(index))
+                    case .trueColor(let red, let green, let blue):
+                        return Color(red: UInt16(red) * 257, green: UInt16(green) * 257, blue: UInt16(blue) * 257)
+                    case .defaultColor, .defaultInvertedColor:
+                        break
+                    }
+                }
+            }
+            if terminal.reverseColors { return terminal.foregroundColor }
+            let background = terminal.backgroundColor
+            return background == defaultBackground.getTerminalColor() ? nil : background
+        }
+        return color.map(NSColor.make(color:))
+    }
+
     func updateDebugDisplay()
     {
         debug?.update()

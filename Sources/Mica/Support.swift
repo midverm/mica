@@ -140,6 +140,7 @@ final class TerminalNSWindow: NSWindow {
     private func isInteractiveControl(_ view: NSView) -> Bool {
         var current: NSView? = view
         while let node = current {
+            if node is NSTableRowView { return true }
             if node is NSButton { return true }
             if let field = node as? NSTextField {
                 if field.isEditable || field.isSelectable { return true }

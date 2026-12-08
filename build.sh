@@ -26,6 +26,9 @@ for size in 16 32 128 256 512; do
     done
 done
 iconutil -c icns "$build_dir/Mica.iconset" -o "$app_path/Contents/Resources/Mica.icns"
-# A local signature is sufficient on this Mac. Distribution needs a Developer ID.
-codesign --force --sign - "$app_path"
+if [[ -n "${MICA_SIGNING_IDENTITY:-}" ]]; then
+    codesign --force --options runtime --timestamp --sign "$MICA_SIGNING_IDENTITY" "$app_path"
+else
+    codesign --force --sign - "$app_path"
+fi
 print "Built: $app_path"

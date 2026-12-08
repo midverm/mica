@@ -11,11 +11,12 @@ final class PreferencesWindow: NSWindowController {
     private let option = NSButton(checkboxWithTitle: "Use Option as Meta", target: nil, action: nil)
     private let restore = NSButton(checkboxWithTitle: "Reopen workspaces and session folders", target: nil, action: nil)
     private let gpu = NSButton(checkboxWithTitle: "Use GPU rendering", target: nil, action: nil)
+    private let tabPosition = NSSegmentedControl(labels: ["Sidebar", "Top bar"], trackingMode: .selectOne, target: nil, action: nil)
     private let errorLabel = label(size: 11)
 
     init(changed: @escaping () -> Void) {
         self.changed = changed
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 480), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 526), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "Mica Settings"; window.center(); window.isReleasedWhenClosed = false
         let content = FlippedView(); window.contentView = content
@@ -54,7 +55,21 @@ final class PreferencesWindow: NSWindowController {
             pair.0.frame = NSRect(x: 28, y: CGFloat(325 + index * 30), width: 460, height: 24)
             pair.0.target = self; pair.0.action = #selector(update); content.addSubview(pair.0)
         }
-        errorLabel.frame = NSRect(x: 28, y: 432, width: 460, height: 22)
+        let tabPositionLabel = label("Tab position", size: 13)
+        tabPositionLabel.frame = NSRect(x: 28, y: 435, width: 140, height: 22)
+        content.addSubview(tabPositionLabel)
+        tabPosition.controlSize = .large
+        tabPosition.frame = NSRect(x: 182, y: 424, width: 306, height: 44)
+        tabPosition.setAccessibilityLabel("Tab position")
+        tabPosition.setImage(Self.tabPositionPreview(top: false), forSegment: 0)
+        tabPosition.setImage(Self.tabPositionPreview(top: true), forSegment: 1)
+        tabPosition.setWidth(153, forSegment: 0)
+        tabPosition.setWidth(153, forSegment: 1)
+        tabPosition.selectedSegment = Settings.defaults.bool(forKey: "topTabs") ? 1 : 0
+        tabPosition.target = self
+        tabPosition.action = #selector(updateTabPosition)
+        content.addSubview(tabPosition)
+        errorLabel.frame = NSRect(x: 28, y: 478, width: 460, height: 22)
         errorLabel.textColor = .systemRed; content.addSubview(errorLabel)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -68,6 +83,37 @@ final class PreferencesWindow: NSWindowController {
         Settings.defaults.set(gpu.state == .on, forKey: "gpu")
         changed()
     }
+    @objc private func updateTabPosition() {
+        Settings.defaults.set(tabPosition.selectedSegment == 1, forKey: "topTabs")
+        changed()
+    }
+
+    private static func tabPositionPreview(top: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 36, height: 24), flipped: false) { _ in
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+            let outline = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 2.5, width: 33, height: 19), xRadius: 4, yRadius: 4)
+            outline.lineWidth = 1
+            outline.stroke()
+
+            for index in 0..<3 {
+                let offset = CGFloat(index)
+                let tab = top
+                    ? NSRect(x: 6 + offset * 8, y: 15, width: 6, height: 3)
+                    : NSRect(x: 5, y: 15 - offset * 4, width: 7, height: 2.5)
+                NSBezierPath(roundedRect: tab, xRadius: 1.25, yRadius: 1.25).fill()
+            }
+            let divider = NSBezierPath()
+            divider.move(to: top ? NSPoint(x: 2, y: 12) : NSPoint(x: 16, y: 3))
+            divider.line(to: top ? NSPoint(x: 34, y: 12) : NSPoint(x: 16, y: 21))
+            divider.lineWidth = 1
+            divider.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     @objc private func updateShell() {
         let path = shell.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard path.isEmpty || (path.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: path)) else {
