@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mica — Fast Native macOS Terminal for AI Agents &amp; Developers</title>
+  <meta name="description" content="Mica is a lightweight native macOS terminal built on SwiftTerm and Metal with live AI agent tabs, nested split panes, workspaces, and 0.00% idle CPU." />
+  <meta name="keywords" content="Mica terminal, macOS terminal, native macOS terminal, AI agent terminal, SwiftTerm terminal, Metal terminal, lightweight terminal macOS, split pane terminal, Claude Code terminal, Codex terminal, Ghostty alternative, iTerm2 alternative" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <meta name="theme-color" content="#000000" />
+  <link rel="canonical" href="https://mica.gyamrid.me/" />
+  <link rel="icon" type="image/png" href="assets/mica-logo.png" />
+  <link rel="apple-touch-icon" href="assets/mica-logo.png" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Mica" />
+  <meta property="og:title" content="Mica — Fast Native macOS Terminal for AI Agents &amp; Developers" />
+  <meta property="og:description" content="Lightweight native macOS terminal built on SwiftTerm and Metal. Live AI agent status, nested split panes, workspaces, 48 MB idle memory, and 0.00% idle CPU." />
+  <meta property="og:url" content="https://mica.gyamrid.me/" />
+  <meta property="og:image" content="https://mica.gyamrid.me/assets/hero-mica.png" />
+  <meta property="og:image:width" content="1888" />
+  <meta property="og:image:height" content="1292" />
+  <meta property="og:image:alt" content="Mica native macOS terminal window showing workspaces and cmatrix" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Mica — Fast Native macOS Terminal for AI Agents &amp; Developers" />
+  <meta name="twitter:description" content="Lightweight native macOS terminal built on SwiftTerm and Metal. Live AI agent tabs, nested split panes, and 0.00% idle CPU." />
+  <meta name="twitter:image" content="https://mica.gyamrid.me/assets/hero-mica.png" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Mica",
+    "description": "A quiet, fast native macOS terminal built on SwiftTerm and Metal with live AI agent tabs, workspaces, and nested split panes.",
+    "url": "https://mica.gyamrid.me/",
+    "downloadUrl": "https://github.com/midverm/mica/releases/latest",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "macOS 14+",
+    "softwareRequirements": "Apple Silicon Mac, macOS 14 or later",
+    "fileSize": "6.7MB",
+    "screenshot": "https://mica.gyamrid.me/assets/hero-mica.png",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "sameAs": [
+      "https://github.com/midverm/mica"
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #070809;
+      --stage: #0d0e11;
+      --border: rgba(255, 255, 255, 0.14);
+      --border-strong: rgba(255, 255, 255, 0.30);
+      --ink: #f4f4f5;
+      --muted: #a1a1aa;
+      --dim: #8b949e;
+      --green: #4ade80;
+      --mica-pane: #161719;
+      --mono: "SF Mono", ui-monospace, Menlo, Monaco, "Cascadia Mono", Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    ::selection {
+      background: #ffffff;
+      color: #000000;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    html, body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.55;
+      color-scheme: dark;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #000000; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    /* Non-traditional Asymmetric Two-Rail Architecture (mirrors Mica's own Sidebar + Canvas) */
+    .shell {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+    }
+
+    /* Left Command Rail */
+    .rail {
+      background: #000000;
+      padding: 28px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 32px;
+    }
+
+    .rail-top {
+      position: sticky;
+      top: 28px;
+      z-index: 15;
+    }
+
+    .support-card {
+      position: fixed;
+      bottom: 24px;
+      left: 24px;
+      width: 332px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      background: #000000;
+      transition: background 140ms ease;
+    }
+
+    .support-border {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .support-border rect {
+      stroke: rgba(255, 255, 255, 0.38);
+      transition: stroke 140ms ease;
+    }
+
+    .support-card:hover {
+      background: #070809;
+    }
+
+    .support-card:hover .support-border rect {
+      stroke: #FFDD00;
+    }
+
+    .bmc-badge {
+      width: 32px;
+      height: 32px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      background: #FFDD00;
+    }
+
+    .bmc-badge img {
+      height: 21px;
+      width: auto;
+      display: block;
+    }
+
+    .support-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .support-title {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .support-sub {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--dim);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      font-family: var(--mono);
+      font-weight: 600;
+      font-size: 16px;
+      color: #ffffff;
+      margin-bottom: 32px;
+    }
+
+    .brand img {
+      width: 36px;
+      height: 36px;
+      display: block;
+    }
+
+    h1 {
+      margin: 0 0 14px;
+      font-family: var(--mono);
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 1.12;
+      color: #ffffff;
+    }
+
+    .lead {
+      margin: 0 0 24px;
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    .cta-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .btn-primary {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 11px 16px;
+      background: #ffffff;
+      color: #000000;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid #ffffff;
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .btn-primary:hover {
+      background: #000000;
+      color: #ffffff;
+    }
+
+    .btn-ghost {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 16px;
+      border: 1px solid var(--border);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 13px;
+      transition: border-color 120ms ease;
+    }
+
+    .btn-ghost:hover {
+      border-color: var(--border-strong);
+    }
+
+    .rail-nav {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+
+    .rail-nav a {
+      display: block;
+      padding: 6px 8px;
+      color: var(--muted);
+      transition: background 120ms ease, color 120ms ease;
+    }
+
+    .rail-nav a:hover,
+    .rail-nav a.active {
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+    }
+
+    /* Right Full-Bleed Scrolling Canvas */
+    .canvas {
+      min-width: 0;
+      background: #000000;
+      border-left: 1px solid var(--border);
+    }
+
+    /* Hero Band */
+    .hero-band {
+      position: relative;
+      overflow: hidden;
+      padding: 36px 32px 44px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    #hero-dither {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+      image-rendering: pixelated;
+    }
+
+    .hero-video {
+      position: relative;
+      z-index: 1;
+      display: block;
+      width: 100%;
+      max-width: 920px;
+      height: auto;
+      margin: 0 auto;
+    }
+
+    /* Asymmetric Alternating Feature Bands (no uniform grid cards!) */
+    .band {
+      display: grid;
+      border-bottom: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .band-a { grid-template-columns: 0.9fr 1.1fr; }
+    .band-b { grid-template-columns: 0.95fr 1.05fr; }
+    .band-c { grid-template-columns: 1.15fr 0.85fr; }
+    .band-d { grid-template-columns: 0.85fr 1.15fr; }
+
+    .band-text {
+      padding: 40px 36px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .band-kicker {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--dim);
+    }
+
+    .band-title {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+      color: #ffffff;
+    }
+
+    .band-desc {
+      margin: 0;
+      font-size: 15px;
+      color: var(--muted);
+      max-width: 40ch;
+      line-height: 1.55;
+    }
+
+    .band-meta {
+      margin-top: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--dim);
+    }
+
+    /* Auto-cropped zoomed visual stages inside each band */
+    .stage-left-bottom {
+      position: relative;
+      min-height: 380px;
+      height: 100%;
+      background: var(--stage);
+      border-right: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .stage-right-bottom {
+      position: relative;
+      min-height: 360px;
+      height: 100%;
+      background: var(--stage);
+      border-left: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .stage-top-left {
+      position: relative;
+      min-height: 220px;
+      height: 100%;
+      background: var(--stage);
+      border-right: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .stage-mem {
+      background: var(--stage);
+      border-left: 1px solid var(--border);
+      padding: 36px 36px 36px 0;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+    }
+
+    .shot-agents {
+      position: absolute;
+      top: 28px;
+      left: 24px;
+      width: 1040px;
+      height: auto;
+      display: block;
+      max-width: none;
+    }
+
+    .shot-splits {
+      position: absolute;
+      top: 28px;
+      right: 24px;
+      width: 780px;
+      height: auto;
+      display: block;
+      max-width: none;
+    }
+
+    .shot-toptabs {
+      position: absolute;
+      bottom: 0;
+      left: 56px;
+      width: 116%;
+      height: auto;
+      display: block;
+      max-width: none;
+    }
+
+    /* Memory scaling bars */
+    .mz-mem-panel {
+      width: 92%;
+      background: var(--mica-pane);
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      border-right: 1px solid rgba(255, 255, 255, 0.12);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 22px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+
+    .mem-row {
+      display: grid;
+      grid-template-columns: 70px 1fr 74px;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .mem-label { color: rgba(255, 255, 255, 0.88); }
+
+    .mem-track {
+      height: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .mem-fill {
+      height: 100%;
+      background: var(--green);
+    }
+
+    .mem-val {
+      text-align: right;
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    /* Benchmarks Band */
+    .bench-band {
+      position: relative;
+      overflow: hidden;
+      padding: 44px 36px 52px;
+      border-bottom: 1px solid var(--border);
+      background: #000000;
+    }
+
+    .bench-band::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+      background-size: 32px 32px;
+      -webkit-mask-image: radial-gradient(ellipse 85% 80% at 50% 45%, #000 35%, transparent 100%);
+      mask-image: radial-gradient(ellipse 85% 80% at 50% 45%, #000 35%, transparent 100%);
+    }
+
+    .bench-head,
+    .bench-box {
+      position: relative;
+      z-index: 1;
+    }
+
+    .bench-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 20px;
+    }
+
+    .bench-head h2 {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 20px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .bench-box {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    th, td {
+      padding: 12px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+
+    tr:last-child td { border-bottom: 0; }
+    th { font-size: 12px; font-weight: 500; color: var(--dim); }
+    th.num, td.num { text-align: right; }
+    td.win { color: #ffffff; font-weight: 600; }
+    td.muted { color: var(--muted); }
+
+    .canvas-foot {
+      padding: 24px 36px 36px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--dim);
+    }
+
+    .canvas-foot a:hover { color: #ffffff; }
+
+    @media (max-width: 960px) {
+      .shell {
+        grid-template-columns: 1fr;
+      }
+      .rail {
+        border-bottom: 1px solid var(--border);
+      }
+      .rail-top {
+        position: static;
+      }
+      .support-card {
+        position: static;
+        width: 100%;
+      }
+      .canvas {
+        border-left: 0;
+      }
+      .rail-nav { display: none; }
+      .band-a, .band-b, .band-c, .band-d {
+        grid-template-columns: 1fr;
+      }
+      .stage-left-bottom, .stage-top-left {
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+      }
+      .stage-right-bottom, .stage-mem {
+        border-left: 0;
+        border-top: 1px solid var(--border);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Left Command Rail -->
+    <aside class="rail">
+      <div class="rail-top">
+        <a class="brand" href="#top">
+          <img src="assets/mica-logo.png" alt="Mica logo" />
+          <span>Mica</span>
+        </a>
+
+        <h1>A quiet place for the command line.</h1>
+        <p class="lead">
+          Native macOS terminal on SwiftTerm and Metal.
+        </p>
+
+        <div class="cta-stack">
+          <a class="btn-primary" href="https://github.com/midverm/mica/releases/latest">Download Mica</a>
+          <a class="btn-ghost" href="https://github.com/midverm/mica">GitHub</a>
+        </div>
+
+        <nav class="rail-nav" aria-label="Sections">
+          <a href="#top" class="active">Overview</a>
+          <a href="#agents">Features</a>
+          <a href="#performance">Performance</a>
+        </nav>
+      </div>
+
+      <a class="support-card" href="https://buymeacoffee.com/gyamrid" target="_blank" rel="noopener">
+        <svg class="support-border" aria-hidden="true">
+          <rect x="0.5" y="0.5" width="calc(100% - 1px)" height="calc(100% - 1px)" fill="none" stroke-width="1" stroke-dasharray="1.5 3.5" />
+        </svg>
+        <span class="bmc-badge" aria-hidden="true">
+          <img src="assets/bmc-logo.svg" alt="" />
+        </span>
+        <span class="support-text">
+          <span class="support-title">Buy me a coffee</span>
+          <span class="support-sub">buymeacoffee.com/gyamrid</span>
+        </span>
+      </a>
+    </aside>
+
+    <!-- Right Full-Bleed Scrolling Canvas -->
+    <main class="canvas">
+      <div class="hero-band" id="top">
+        <canvas id="hero-dither" aria-hidden="true"></canvas>
+        <video
+          class="hero-video"
+          src="assets/hero-mica.mp4"
+          poster="assets/hero-mica.png"
+          autoplay
+          loop
+          muted
+          playsinline
+          aria-label="Mica terminal window on macOS showing three workspaces, running tasks, and cmatrix"
+        ></video>
+      </div>
+
+      <!-- Band 1: AI agent-aware tabs -->
+      <section class="band band-a" id="agents">
+        <div class="stage-left-bottom">
+          <img class="shot-agents" src="assets/feat-agents.png" alt="Real Mica sidebar showing Claude, Codex, OpenCode, and Gemini tabs with live 3-dot indicators" />
+        </div>
+        <div class="band-text">
+          <h2 class="band-title">AI agent tabs</h2>
+          <p class="band-desc">Live brand icons and three-dot status while an agent runs.</p>
+        </div>
+      </section>
+
+      <!-- Band 2: Nested split panes -->
+      <section class="band band-b" id="splits">
+        <div class="band-text">
+          <h2 class="band-title">Split panes</h2>
+          <p class="band-desc">Split right or down, drag dividers, or zoom any pane.</p>
+        </div>
+        <div class="stage-right-bottom">
+          <img class="shot-splits" src="assets/feat-splits.png" alt="Real Mica nested horizontal and vertical split panes" />
+        </div>
+      </section>
+
+      <!-- Band 3: Sidebar or top-bar tabs -->
+      <section class="band band-c" id="tabs">
+        <div class="stage-top-left">
+          <img class="shot-toptabs" src="assets/feat-toptabs.png" alt="Real Mica top-bar glass tabs" />
+        </div>
+        <div class="band-text">
+          <h2 class="band-title">Sidebar or top bar</h2>
+          <p class="band-desc">Switch between a workspace sidebar and compact glass tabs.</p>
+        </div>
+      </section>
+
+      <!-- Band 4: Zero-bloat hidden tabs -->
+      <section class="band band-d" id="memory">
+        <div class="band-text">
+          <h2 class="band-title">Idle tab memory</h2>
+          <p class="band-desc">Hidden tabs free their GPU renderer while keeping shells alive.</p>
+        </div>
+        <div class="stage-mem">
+          <div class="mz-mem-panel">
+            <div class="mem-row">
+              <span class="mem-label">1 tab</span>
+              <div class="mem-track"><div class="mem-fill" style="width: 48%;"></div></div>
+              <span class="mem-val">48 MB</span>
+            </div>
+            <div class="mem-row">
+              <span class="mem-label">3 tabs</span>
+              <div class="mem-track"><div class="mem-fill" style="width: 53%;"></div></div>
+              <span class="mem-val">53 MB</span>
+            </div>
+            <div class="mem-row">
+              <span class="mem-label">10 tabs</span>
+              <div class="mem-track"><div class="mem-fill" style="width: 60%;"></div></div>
+              <span class="mem-val">60 MB</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Benchmarks -->
+      <section class="bench-band" id="performance">
+        <div class="bench-head">
+          <h2>Performance</h2>
+          <span class="band-kicker">Apple Silicon</span>
+        </div>
+        <div class="bench-box">
+          <table>
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th class="num">Mica</th>
+                <th class="num">Ghostty</th>
+                <th class="num">iTerm2</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>App size on disk</td>
+                <td class="num win">6.7 MB</td>
+                <td class="num muted">67 MB</td>
+                <td class="num muted">275 MB</td>
+              </tr>
+              <tr>
+                <td>1 idle tab memory</td>
+                <td class="num win">48.0 MB</td>
+                <td class="num muted">72.0 MB</td>
+                <td class="num muted">79.0 MB</td>
+              </tr>
+              <tr>
+                <td>1 idle tab CPU</td>
+                <td class="num win">0.00%</td>
+                <td class="num muted">3.99%</td>
+                <td class="num muted">5.32%</td>
+              </tr>
+              <tr>
+                <td>3 idle tabs memory</td>
+                <td class="num win">53.0 MB</td>
+                <td class="num muted">86.0 MB</td>
+                <td class="num muted">96.0 MB</td>
+              </tr>
+              <tr>
+                <td>3 idle tabs CPU</td>
+                <td class="num win">0.00%</td>
+                <td class="num muted">0.66%</td>
+                <td class="num muted">3.66%</td>
+              </tr>
+              <tr>
+                <td>500k-line flood</td>
+                <td class="num muted">1.52 s</td>
+                <td class="num muted">1.49 s</td>
+                <td class="num win">1.25 s</td>
+              </tr>
+              <tr>
+                <td>Flood CPU</td>
+                <td class="num win">124.5%</td>
+                <td class="num muted">190.4%</td>
+                <td class="num muted">147.6%</td>
+              </tr>
+              <tr>
+                <td>Post-flood memory</td>
+                <td class="num win">61.0 MB</td>
+                <td class="num muted">89.0 MB</td>
+                <td class="num muted">111.0 MB</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer class="canvas-foot">
+        <span>Mica · built on SwiftTerm</span>
+        <span>
+          <a href="https://github.com/midverm/mica/releases/latest">download</a> ·
+          <a href="https://github.com/midverm/mica">github.com/midverm/mica</a>
+        </span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    const navLinks = Array.from(document.querySelectorAll(".rail-nav a"));
+    const targets = navLinks.map((a) => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const id = "#" + entry.target.id;
+        navLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === id));
+      });
+    }, { rootMargin: "-35% 0px -55% 0px" });
+    targets.forEach((el) => observer.observe(el));
+
+    /* Ordered 4x4 Bayer animated dither glow behind the hero window */
+    (function () {
+      const canvas = document.getElementById("hero-dither");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      const bayer = [
+        [ 0,  8,  2, 10],
+        [12,  4, 14,  6],
+        [ 3, 11,  1,  9],
+        [15,  7, 13,  5]
+      ];
+      const cell = 3;
+      let cols = 0, rows = 0, imgData = null;
+
+      function resize() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        cols = Math.max(1, Math.ceil(rect.width / cell));
+        rows = Math.max(1, Math.ceil(rect.height / cell));
+        canvas.width = cols;
+        canvas.height = rows;
+        imgData = ctx.createImageData(cols, rows);
+      }
+
+      function render(t) {
+        if (!imgData) resize();
+        const data = imgData.data;
+        const cx = cols * 0.5;
+        const cy = rows * 0.5;
+        for (let y = 0; y < rows; y++) {
+          const dy = (y - cy) / (rows * 0.52);
+          for (let x = 0; x < cols; x++) {
+            const dx = (x - cx) / (cols * 0.52);
+            const dist2 = dx * dx + dy * dy;
+            const wave =
+              0.11 * Math.sin(dx * 3.1 + t * 1.1) * Math.cos(dy * 2.7 - t * 0.9) +
+              0.07 * Math.cos((dx + dy) * 4.2 + t * 0.7);
+            const raw = Math.max(0, 0.72 * Math.exp(-dist2 * 1.65) + wave * Math.exp(-dist2 * 1.1));
+            const threshold = (bayer[y & 3][x & 3] + 0.5) / 16;
+            const idx = (y * cols + x) * 4;
+            if (raw > threshold) {
+              const core = Math.max(0, Math.min(1, (raw - 0.18) * 1.6));
+              // Cool monochrome silver-white with subtle emerald core tint
+              data[idx]     = Math.round(145 + core * 35);
+              data[idx + 1] = Math.round(180 + core * 55);
+              data[idx + 2] = Math.round(165 + core * 30);
+              data[idx + 3] = Math.round(52 + core * 68);
+            } else {
+              data[idx + 3] = 0;
+            }
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      resize();
+      render(0);
+      window.addEventListener("resize", () => { resize(); render(0); });
+
+      const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!reduced) {
+        let last = 0;
+        function tick(now) {
+          if (now - last >= 42) {
+            last = now;
+            render(now * 0.0012);
+          }
+          requestAnimationFrame(tick);
+        }
+        requestAnimationFrame(tick);
+      }
+    })();
+  </script>
+</body>
+</html>

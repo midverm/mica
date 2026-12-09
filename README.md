@@ -54,6 +54,6 @@ Single-run comparison on Apple Silicon macOS (main app processes via `footprint`
 | 1 idle tab CPU | **0.00%** | 3.99% | 5.32% |
 | 3 idle tabs memory | **53.0 MB** | 86.0 MB | 96.0 MB |
 | 3 idle tabs CPU | **0.00%** | 0.66% | 3.66% |
-| 500k-line flood | 1.79 s | 1.49 s | **1.25 s** |
+| 500k-line flood | 1.52 s | 1.49 s | **1.25 s** |
 | Flood CPU | **124.5%** | 190.4% | 147.6% |
 | Post-flood memory | **61.0 MB** | 89.0 MB | 111.0 MB |

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://mica.gyamrid.me/sitemap.xml
