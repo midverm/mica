@@ -2,6 +2,8 @@
 
 Mica is a native macOS terminal with sidebar tabs, workspaces, and resizable split panes.
 
+<img width="759" height="534" alt="ss" src="https://github.com/user-attachments/assets/0cfd37fa-62f5-45eb-a142-76e254d477ff" />
+
 ## Install
 
 Download the Apple Silicon DMG from the [latest release](https://github.com/midverm/mica/releases/latest). Open it and drag Mica into Applications. Mica requires macOS 14 or later.
