@@ -735,6 +735,9 @@
       }
     }
   </style>
+
+  <!-- Analytics: GoatCounter (cookie-less, no consent banner). Site code: mridul. -->
+  <script data-goatcounter="https://mridul.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body>
   <div class="shell">
@@ -961,10 +964,27 @@
   </div>
 
   <script>
+    /* Analytics events (GoatCounter custom events); no-ops if the script is blocked. */
+    const trackEvent = (path) => {
+      if (window.goatcounter && window.goatcounter.count) {
+        window.goatcounter.count({ path, title: path, event: true });
+      }
+    };
+
+    document.addEventListener("click", (event) => {
+      const link = event.target.closest ? event.target.closest("a[href]") : null;
+      if (!link) return;
+      const href = link.href;
+      if (href.includes("github.com/midverm/mica/releases")) trackEvent("download-dmg");
+      else if (href.includes("github.com/midverm/mica")) trackEvent("github-repo");
+      else if (href.includes("buymeacoffee.com")) trackEvent("support-click");
+    });
+
     const copyBrew = document.getElementById("copy-brew");
     if (copyBrew) {
       copyBrew.addEventListener("click", () => {
         navigator.clipboard?.writeText("brew install --cask midverm/tap/mica");
+        trackEvent("brew-copy");
         const label = copyBrew.querySelector(".brew-copy");
         if (label) {
           label.textContent = "copied";
