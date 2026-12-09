@@ -122,7 +122,11 @@ final class FrameDriverSignal: Sendable {
 
     private func schedule(_ sink: Sink?) {
         guard let sink else { return }
-        Task { @MainActor in sink() }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                sink()
+            }
+        }
     }
 }
 

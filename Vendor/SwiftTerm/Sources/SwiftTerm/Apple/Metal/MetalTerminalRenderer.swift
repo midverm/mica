@@ -3081,14 +3081,66 @@ final class MetalTerminalRenderer {
         private let maxEntries: Int
         private var cache: [ShaperKey: ShaperRun] = [:]
         private var order: [ShaperKey] = []
+        private var asciiGlyphTables: [ObjectIdentifier: [CGGlyph]] = [:]
 
         init(maxEntries: Int) {
             self.maxEntries = maxEntries
         }
 
+        private func asciiGlyphTable(for font: CTFont) -> [CGGlyph]? {
+            let key = ObjectIdentifier(font)
+            if let existing = asciiGlyphTables[key] {
+                return existing.isEmpty ? nil : existing
+            }
+            var chars = [UniChar](0x20...0x7E)
+            var glyphs = [CGGlyph](repeating: 0, count: chars.count)
+            let ok = CTFontGetGlyphsForCharacters(font, &chars, &glyphs, chars.count)
+            let table = ok ? glyphs : []
+            asciiGlyphTables[key] = table
+            return table.isEmpty ? nil : table
+        }
+
+        private static func isSimpleAscii(_ utf8: String.UTF8View) -> Bool {
+            for b in utf8 {
+                switch b {
+                case 0x20, 0x30...0x39, 0x41...0x5A, 0x61...0x7A,
+                     0x28, 0x29, 0x2C, 0x3B, 0x5B, 0x5D, 0x5F, 0x7B, 0x7D:
+                    continue
+                default:
+                    return false
+                }
+            }
+            return true
+        }
+
         func shape(text: String, font: CTFont, fallbackTag: UInt64 = 0) -> ShaperRun? {
             guard !text.isEmpty else {
                 return nil
+            }
+            if fallbackTag == 0, Self.isSimpleAscii(text.utf8), let table = asciiGlyphTable(for: font) {
+                let count = text.utf8.count
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                var stringIndices = [CFIndex](repeating: 0, count: count)
+                var idx = 0
+                var allMapped = true
+                for b in text.utf8 {
+                    let g = table[Int(b - 0x20)]
+                    if g == 0 {
+                        allMapped = false
+                        break
+                    }
+                    glyphs[idx] = g
+                    stringIndices[idx] = idx
+                    idx += 1
+                }
+                if allMapped {
+                    let positions = [CGPoint](repeating: .zero, count: count)
+                    let glyphRun = ShaperGlyphRun(font: font as TTFont,
+                                                  glyphs: glyphs,
+                                                  positions: positions,
+                                                  stringIndices: stringIndices)
+                    return ShaperRun(glyphRuns: [glyphRun], glyphCount: count)
+                }
             }
             let key = ShaperKey(fontName: CTFontCopyPostScriptName(font) as String,
                                 fontSize: CTFontGetSize(font),

@@ -163,12 +163,12 @@ private final class TerminalIOPipelineWorker: @unchecked Sendable {
         case quitting
     }
 
-    // A short read below one tty-queue-sized refill is treated as interactive
+    // A short read below half a tty-queue refill is treated as interactive
     // trickle and delivered immediately.
-    private static let bridgeThreshold = 1024
-    // Saturated streams get a bounded spin before sleeping, which bridges the
-    // producer's microsecond refill gaps without penalizing interactive output.
-    private static let bridgeSpinMax = 16
+    private static let bridgeThreshold = 512
+    // Saturated streams get a short spin before sleeping, bridging microsecond
+    // refill gaps without burning syscalls on empty EAGAINs.
+    private static let bridgeSpinMax = 4
     private static let bridgePollTimeoutMs: Int32 = 1
     // Per-batch bridge budget, well under a display frame.
     private static let gatherBudgetNs: UInt64 = 3_000_000

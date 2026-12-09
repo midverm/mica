@@ -40,3 +40,18 @@ Mica remembers workspace names, tab names, and folders when you quit. Use a tool
 | ⌃⌘F | Full screen |
 
 Hold Shift to select text when a terminal app captures the mouse. Command-click opens a link.
+
+## Performance
+
+Single-run comparison on Apple Silicon macOS (main app processes via `footprint` and `ps`; 500k-line flood via `seq 1 500000`):
+
+| Metric | **Mica** | Ghostty | iTerm2 |
+| --- | ---: | ---: | ---: |
+| App size on disk | **6.7 MB** | 67 MB | 275 MB |
+| 1 idle tab memory | **48.0 MB** | 72.0 MB | 79.0 MB |
+| 1 idle tab CPU | **0.00%** | 3.99% | 5.32% |
+| 3 idle tabs memory | **53.0 MB** | 86.0 MB | 96.0 MB |
+| 3 idle tabs CPU | **0.00%** | 0.66% | 3.66% |
+| 500k-line flood | 1.79 s | 1.49 s | **1.25 s** |
+| Flood CPU | **124.5%** | 190.4% | 147.6% |
+| Post-flood memory | **61.0 MB** | 89.0 MB | 111.0 MB |

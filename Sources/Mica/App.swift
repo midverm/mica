@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func about() {
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Mica", .applicationVersion: "1.0.7",
+            .applicationName: "Mica", .applicationVersion: "1.0.8",
             .version: "Native macOS terminal",
             .credits: NSAttributedString(string: "A quiet place for the command line.\n\nTerminal engine: SwiftTerm\nMiguel de Icaza and contributors · MIT license")
         ])

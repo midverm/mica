@@ -51,8 +51,6 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         view.caretViewTracksFocus = true
         view.suspendsRenderingWhenNotVisible = true
         view.onFocus = { [weak self] in self?.focused?() }
-        view.notifyUpdateChanges = true
-        view.onScreenChange = { [weak self] in self?.refreshFullscreenBackground() }
         view.registerForDraggedTypes([.fileURL])
         addSubview(view)
         applySettings()
@@ -210,6 +208,7 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         return foregroundProcessName(for: process.shellPid, childFD: process.childfd)
     }
     func refreshDirectory() {
+        refreshFullscreenBackground()
         guard started, !exited, let path = processDirectory(terminal.process.shellPid), path != directory else { return }
         directory = path; changed?()
     }
@@ -246,9 +245,11 @@ final class TerminalPane: FlippedView, LocalProcessTerminalViewDelegate {
         guard let directory, let url = URL(string: directory), url.isFileURL,
               url.host == nil || url.host == "" || url.host == "localhost" || url.host == localHostName else { return }
         let next = validDirectory(url.path)
-        guard next != self.directory else { return }
-        self.directory = next
-        changed?()
+        if next != self.directory {
+            self.directory = next
+            changed?()
+        }
+        refreshFullscreenBackground()
     }
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard !stopped else { return }
