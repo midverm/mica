@@ -855,17 +855,11 @@
     }, { rootMargin: "-35% 0px -55% 0px" });
     targets.forEach((el) => observer.observe(el));
 
-    /* Ordered 4x4 Bayer animated dither glow behind the hero window */
+    /* Ordered 8x8 Bayer + organic stipple dither glow behind the hero window */
     (function () {
       const canvas = document.getElementById("hero-dither");
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
-      const bayer = [
-        [ 0,  8,  2, 10],
-        [12,  4, 14,  6],
-        [ 3, 11,  1,  9],
-        [15,  7, 13,  5]
-      ];
       const cell = 3;
       let cols = 0, rows = 0, imgData = null;
 
@@ -875,7 +869,17 @@
         rows = Math.max(1, Math.ceil(rect.height / cell));
         canvas.width = cols;
         canvas.height = rows;
+        canvas.style.width = (cols * cell) + "px";
+        canvas.style.height = (rows * cell) + "px";
         imgData = ctx.createImageData(cols, rows);
+      }
+
+      // Interleaved Gradient Noise avoids periodic Bayer line/grid banding
+      function ign(x, y) {
+        const v = (x * 0.06711056 + y * 0.00583715);
+        const f = v - Math.floor(v);
+        const s = 52.9829189 * f;
+        return s - Math.floor(s);
       }
 
       function render(t) {
@@ -884,23 +888,20 @@
         const cx = cols * 0.5;
         const cy = rows * 0.5;
         for (let y = 0; y < rows; y++) {
-          const dy = (y - cy) / (rows * 0.52);
+          const dy = (y - cy) / (rows * 0.54);
           for (let x = 0; x < cols; x++) {
-            const dx = (x - cx) / (cols * 0.52);
+            const dx = (x - cx) / (cols * 0.54);
             const dist2 = dx * dx + dy * dy;
-            const wave =
-              0.11 * Math.sin(dx * 3.1 + t * 1.1) * Math.cos(dy * 2.7 - t * 0.9) +
-              0.07 * Math.cos((dx + dy) * 4.2 + t * 0.7);
-            const raw = Math.max(0, 0.72 * Math.exp(-dist2 * 1.65) + wave * Math.exp(-dist2 * 1.1));
-            const threshold = (bayer[y & 3][x & 3] + 0.5) / 16;
+            const pulse = 0.90 + 0.10 * Math.sin(t * 1.15 - dist2 * 2.1);
+            const raw = Math.max(0, 0.70 * Math.exp(-dist2 * 1.6) * pulse);
+            const threshold = ign(x, y);
             const idx = (y * cols + x) * 4;
             if (raw > threshold) {
-              const core = Math.max(0, Math.min(1, (raw - 0.18) * 1.6));
-              // Cool monochrome silver-white with subtle emerald core tint
-              data[idx]     = Math.round(145 + core * 35);
-              data[idx + 1] = Math.round(180 + core * 55);
-              data[idx + 2] = Math.round(165 + core * 30);
-              data[idx + 3] = Math.round(52 + core * 68);
+              const core = Math.max(0, Math.min(1, (raw - 0.15) * 1.5));
+              data[idx]     = Math.round(150 + core * 35);
+              data[idx + 1] = Math.round(185 + core * 50);
+              data[idx + 2] = Math.round(170 + core * 30);
+              data[idx + 3] = Math.round(48 + core * 68);
             } else {
               data[idx + 3] = 0;
             }
@@ -911,13 +912,17 @@
 
       resize();
       render(0);
-      window.addEventListener("resize", () => { resize(); render(0); });
+      if (window.ResizeObserver) {
+        new ResizeObserver(() => { resize(); render(0); }).observe(canvas.parentElement);
+      } else {
+        window.addEventListener("resize", () => { resize(); render(0); });
+      }
 
       const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (!reduced) {
         let last = 0;
         function tick(now) {
-          if (now - last >= 42) {
+          if (now - last >= 48) {
             last = now;
             render(now * 0.0012);
           }
