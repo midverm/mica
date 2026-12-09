@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var preferences: PreferencesWindow?
     private var shortcuts: NSWindowController?
     private var keyMonitor: Any?
+    private var bypassUpdateCloseConfirm = false
     var active: TerminalWindow? { windows.first { $0.window === NSApp.keyWindow } }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -66,12 +67,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if preferences == nil { preferences = PreferencesWindow { [weak self] in self?.applySettings() } }
         preferences?.showWindow(nil); preferences?.window?.makeKeyAndOrderFront(nil)
     }
+    @objc func checkForUpdates() {
+        showSettings()
+        AppUpdater.shared.checkForUpdates()
+    }
+    func prepareForUpdateRelaunch() -> Bool {
+        let panes = windows.flatMap { $0.sessions.flatMap(\.panes) }
+        if let first = windows.first, !first.confirmClose(panes: panes) { return false }
+        bypassUpdateCloseConfirm = true
+        save()
+        return true
+    }
     @objc func closeActive() {
         if let active { active.closePane() } else { NSApp.keyWindow?.performClose(nil) }
     }
     @objc func about() {
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Mica", .applicationVersion: "1.0.8",
+            .applicationName: "Mica", .applicationVersion: "1.1.0",
             .version: "Native macOS terminal",
             .credits: NSAttributedString(string: "A quiet place for the command line.\n\nTerminal engine: SwiftTerm\nMiguel de Icaza and contributors · MIT license")
         ])
@@ -80,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !flag { newWindow() }; return true
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if bypassUpdateCloseConfirm { return .terminateNow }
         let panes = windows.flatMap { $0.sessions.flatMap(\.panes) }
         if let first = windows.first, !first.confirmClose(panes: panes) { return .terminateCancel }
         save(); return .terminateNow
@@ -103,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let app = submenu("Mica")
         item(app, "About Mica", #selector(about), target: self)
+        item(app, "Check for Updates…", #selector(checkForUpdates), target: self)
         app.addItem(.separator())
         item(app, "Settings…", #selector(showSettings), ",", target: self)
         app.addItem(.separator())

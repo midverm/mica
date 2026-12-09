@@ -13,10 +13,12 @@ final class PreferencesWindow: NSWindowController {
     private let gpu = NSButton(checkboxWithTitle: "Use GPU rendering", target: nil, action: nil)
     private let tabPosition = NSSegmentedControl(labels: ["Sidebar", "Top bar"], trackingMode: .selectOne, target: nil, action: nil)
     private let errorLabel = label(size: 11)
+    private let updateStatusLabel = label(size: 12)
+    private let updateButton = NSButton(title: "Check for Updates", target: nil, action: nil)
 
     init(changed: @escaping () -> Void) {
         self.changed = changed
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 526), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 572), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "Mica Settings"; window.center(); window.isReleasedWhenClosed = false
         let content = FlippedView(); window.contentView = content
@@ -69,8 +71,28 @@ final class PreferencesWindow: NSWindowController {
         tabPosition.target = self
         tabPosition.action = #selector(updateTabPosition)
         content.addSubview(tabPosition)
-        errorLabel.frame = NSRect(x: 28, y: 478, width: 460, height: 22)
+        errorLabel.frame = NSRect(x: 28, y: 472, width: 460, height: 18)
         errorLabel.textColor = .systemRed; content.addSubview(errorLabel)
+
+        let updatesLabel = label("Updates", size: 13)
+        updatesLabel.frame = NSRect(x: 28, y: 506, width: 140, height: 22)
+        content.addSubview(updatesLabel)
+
+        updateStatusLabel.textColor = .secondaryLabelColor
+        updateStatusLabel.lineBreakMode = .byTruncatingTail
+        updateStatusLabel.frame = NSRect(x: 182, y: 506, width: 170, height: 22)
+        content.addSubview(updateStatusLabel)
+
+        updateButton.bezelStyle = .rounded
+        updateButton.frame = NSRect(x: 358, y: 502, width: 130, height: 28)
+        updateButton.target = self
+        updateButton.action = #selector(handleUpdateButton)
+        content.addSubview(updateButton)
+
+        AppUpdater.shared.onStateChange = { [weak self] state in
+            self?.applyUpdaterState(state)
+        }
+        applyUpdaterState(AppUpdater.shared.state)
     }
     required init?(coder: NSCoder) { fatalError() }
     @objc private func update() {
@@ -120,5 +142,55 @@ final class PreferencesWindow: NSWindowController {
             errorLabel.stringValue = "Enter an absolute path to an executable shell."; return
         }
         errorLabel.stringValue = ""; Settings.defaults.set(path, forKey: "shell"); changed()
+    }
+
+    @objc private func handleUpdateButton() {
+        switch AppUpdater.shared.state {
+        case .available:
+            AppUpdater.shared.installAvailableUpdate()
+        default:
+            AppUpdater.shared.checkForUpdates()
+        }
+    }
+
+    private func applyUpdaterState(_ state: AppUpdater.State) {
+        switch state {
+        case .idle(let version):
+            updateStatusLabel.textColor = .secondaryLabelColor
+            updateStatusLabel.stringValue = "Version \(version)"
+            updateButton.title = "Check for Updates"
+            updateButton.isEnabled = true
+        case .checking:
+            updateStatusLabel.textColor = .secondaryLabelColor
+            updateStatusLabel.stringValue = "Checking…"
+            updateButton.title = "Checking…"
+            updateButton.isEnabled = false
+        case .upToDate(let version):
+            updateStatusLabel.textColor = .secondaryLabelColor
+            updateStatusLabel.stringValue = "Mica \(version) is up to date"
+            updateButton.title = "Check for Updates"
+            updateButton.isEnabled = true
+        case .available(let version, _):
+            updateStatusLabel.textColor = .labelColor
+            updateStatusLabel.stringValue = "Update available: \(version)"
+            updateButton.title = "Install Update"
+            updateButton.isEnabled = true
+        case .downloading(let version):
+            updateStatusLabel.textColor = .secondaryLabelColor
+            updateStatusLabel.stringValue = "Downloading \(version)…"
+            updateButton.title = "Downloading…"
+            updateButton.isEnabled = false
+        case .installing(let version):
+            updateStatusLabel.textColor = .secondaryLabelColor
+            updateStatusLabel.stringValue = "Installing \(version)…"
+            updateButton.title = "Installing…"
+            updateButton.isEnabled = false
+        case .error(let message):
+            updateStatusLabel.textColor = .systemRed
+            updateStatusLabel.stringValue = message
+            updateStatusLabel.toolTip = message
+            updateButton.title = "Try Again"
+            updateButton.isEnabled = true
+        }
     }
 }
