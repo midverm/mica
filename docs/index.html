@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mica — Fast Native macOS Terminal for AI Agents &amp; Developers</title>
-  <meta name="description" content="Mica is a lightweight native macOS terminal built on SwiftTerm and Metal with live AI agent tabs, nested split panes, workspaces, and 0.00% idle CPU." />
-  <meta name="keywords" content="Mica terminal, macOS terminal, native macOS terminal, AI agent terminal, SwiftTerm terminal, Metal terminal, lightweight terminal macOS, split pane terminal, Claude Code terminal, Codex terminal, Ghostty alternative, iTerm2 alternative" />
+  <title>Mica — Lightweight, Fast Native macOS Terminal</title>
+  <meta name="description" content="Mica is a lightweight, fast native macOS terminal built on SwiftTerm and Metal. 6.7 MB on disk, 48 MB idle memory, 0.00% idle CPU, live AI agent tabs, and nested split panes." />
+  <meta name="keywords" content="lightweight macos terminal, fast macos terminal, native macos terminal, minimal macos terminal, Mica terminal, SwiftTerm terminal, Metal terminal macOS, AI agent terminal, split pane terminal, Claude Code terminal, Codex terminal, Ghostty alternative, iTerm2 alternative" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
   <meta name="theme-color" content="#000000" />
   <link rel="canonical" href="https://mica.gyamrid.me/" />
@@ -38,7 +38,15 @@
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "macOS 14+",
     "softwareRequirements": "Apple Silicon Mac, macOS 14 or later",
+    "softwareVersion": "1.1.0",
     "fileSize": "6.7MB",
+    "featureList": [
+      "Lightweight 6.7 MB native macOS app bundle",
+      "48 MB idle memory and 0.00% idle CPU",
+      "Live AI agent tabs for Claude Code, Codex, OpenCode, and Gemini",
+      "Nested horizontal and vertical split panes",
+      "Workspace sidebar and compact top-bar glass tabs"
+    ],
     "screenshot": "https://mica.gyamrid.me/assets/hero-mica.png",
     "offers": {
       "@type": "Offer",
@@ -46,7 +54,48 @@
       "priceCurrency": "USD"
     },
     "sameAs": [
-      "https://github.com/midverm/mica"
+      "https://github.com/midverm/mica",
+      "https://github.com/midverm/homebrew-tap"
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What makes Mica a lightweight macOS terminal?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Mica is a 6.7 MB native Swift and Metal macOS app that uses 48.0 MB RAM for an idle tab, 0.00% idle CPU, and releases Metal renderers on hidden tabs so 10 tabs use only 60 MB."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How fast is Mica compared to Ghostty and iTerm2?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "On Apple Silicon macOS, Mica completes a 500k-line flood in 1.52 s at 124.5% CPU with 48.0 MB idle memory, compared to 72.0 MB for Ghostty and 79.0 MB for iTerm2."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which AI coding agents does Mica support?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Mica displays native brand icons and live three-dot progress indicators for Claude Code, Codex, OpenCode, Gemini, Copilot, Cursor, and Aider."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I install Mica on macOS with Homebrew?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Run brew install --cask midverm/tap/mica on macOS 14 Sonoma or later with Apple Silicon, or download the DMG from GitHub Releases."
+        }
+      }
     ]
   }
   </script>
@@ -564,6 +613,64 @@
       overflow-x: auto;
     }
 
+    .faq-band {
+      padding: 36px 36px 40px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .faq-band h2 {
+      margin: 0 0 16px;
+      font-family: var(--mono);
+      font-size: 16px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .faq-item {
+      border-bottom: 1px solid var(--border);
+    }
+
+    .faq-item:first-child {
+      border-top: 1px solid var(--border);
+    }
+
+    .faq-item summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 14px 4px;
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--ink);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .faq-item summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .faq-item summary::after {
+      content: "+";
+      color: var(--dim);
+      font-size: 14px;
+    }
+
+    .faq-item[open] summary::after {
+      content: "−";
+      color: #ffffff;
+    }
+
+    .faq-item p {
+      margin: 0 0 14px;
+      padding: 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.55;
+      max-width: 68ch;
+    }
+
     table {
       width: 100%;
       border-collapse: collapse;
@@ -641,7 +748,7 @@
 
         <h1>A quiet place for the command line.</h1>
         <p class="lead">
-          Native macOS terminal on SwiftTerm and Metal.
+          Lightweight, fast native macOS terminal built on SwiftTerm and Metal.
         </p>
 
         <div class="cta-stack">
@@ -818,6 +925,28 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <section class="faq-band" id="faq">
+        <h2>Questions</h2>
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>What makes Mica a lightweight macOS terminal?</summary>
+            <p>Mica ships as a 6.7 MB native Swift and Metal binary, uses 48.0 MB RAM for an idle tab at 0.00% CPU, and frees GPU renderers on hidden tabs so 10 tabs take 60 MB.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How fast is Mica compared to Ghostty and iTerm2?</summary>
+            <p>On Apple Silicon, Mica completes a 500k-line flood in 1.52 s at 124.5% CPU while keeping idle memory at 48.0 MB versus 72.0 MB in Ghostty and 79.0 MB in iTerm2.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Which AI coding agents does Mica track?</summary>
+            <p>Mica detects Claude Code, Codex, OpenCode, Gemini, Copilot, Cursor, and Aider, showing native icons and live three-dot progress while an agent runs.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How do I install Mica on macOS?</summary>
+            <p>Install via Homebrew with <code>brew install --cask midverm/tap/mica</code> or download the Apple Silicon DMG from GitHub Releases (macOS 14+).</p>
+          </details>
         </div>
       </section>
 
