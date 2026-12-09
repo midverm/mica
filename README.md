@@ -6,7 +6,11 @@ Mica is a native macOS terminal with sidebar tabs, workspaces, and resizable spl
 
 ## Install
 
-Download the Apple Silicon DMG from the [latest release](https://github.com/midverm/mica/releases/latest). Open it and drag Mica into Applications. Mica requires macOS 14 or later.
+```bash
+brew install --cask midverm/tap/mica
+```
+
+Or download the Apple Silicon DMG from the [latest release](https://github.com/midverm/mica/releases/latest), open it, and drag Mica into Applications. Mica requires macOS 14 or later.
 
 Mica loads your usual login shell and shell configuration. To use a different shell, open **Mica → Settings**.
 

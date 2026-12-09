@@ -266,6 +266,41 @@
       border-color: var(--border-strong);
     }
 
+    .brew-cmd {
+      width: 100%;
+      margin-top: 10px;
+      padding: 9px 12px;
+      background: #070809;
+      border: 1px solid var(--border);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 120ms ease;
+    }
+
+    .brew-cmd:hover {
+      border-color: var(--border-strong);
+    }
+
+    .brew-cmd code {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--ink);
+    }
+
+    .brew-copy {
+      flex-shrink: 0;
+      font-size: 11px;
+      color: var(--dim);
+    }
+
     .rail-nav {
       margin-top: 28px;
       padding-top: 16px;
@@ -614,6 +649,11 @@
           <a class="btn-ghost" href="https://github.com/midverm/mica">GitHub</a>
         </div>
 
+        <button class="brew-cmd" type="button" id="copy-brew" title="Copy Homebrew install command">
+          <code>brew install --cask midverm/tap/mica</code>
+          <span class="brew-copy">copy</span>
+        </button>
+
         <nav class="rail-nav" aria-label="Sections">
           <a href="#top" class="active">Overview</a>
           <a href="#agents">Features</a>
@@ -792,6 +832,18 @@
   </div>
 
   <script>
+    const copyBrew = document.getElementById("copy-brew");
+    if (copyBrew) {
+      copyBrew.addEventListener("click", () => {
+        navigator.clipboard?.writeText("brew install --cask midverm/tap/mica");
+        const label = copyBrew.querySelector(".brew-copy");
+        if (label) {
+          label.textContent = "copied";
+          setTimeout(() => { label.textContent = "copy"; }, 1400);
+        }
+      });
+    }
+
     const navLinks = Array.from(document.querySelectorAll(".rail-nav a"));
     const targets = navLinks.map((a) => document.querySelector(a.getAttribute("href"))).filter(Boolean);
     const observer = new IntersectionObserver((entries) => {
